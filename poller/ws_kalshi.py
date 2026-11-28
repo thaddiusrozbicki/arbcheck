@@ -88,7 +88,7 @@ class KalshiFeed(WebSocketFeed):
         self.tickers = tickers
         self.books = {t: self.books.get(t) or LiveBook(("yes", "no")) for t in tickers}
         if changed and self.connected:
-            self.resync_needed = True
+            self._request_resync()
         return changed
 
     # ---------- connection ----------
@@ -129,7 +129,7 @@ class KalshiFeed(WebSocketFeed):
         msg = json.loads(text)
         kind = msg.get("type")
         if kind in ("orderbook_snapshot", "orderbook_delta"):
-            if not self._sequence_ok(msg):
+            if self.resync_needed or not self._sequence_ok(msg):
                 return
             body = msg["msg"]
             book = self.books.get(body.get("market_ticker"))
@@ -139,7 +139,7 @@ class KalshiFeed(WebSocketFeed):
                 book.apply_snapshot({"yes": body.get("yes_dollars_fp"), "no": body.get("no_dollars_fp")}, at)
             elif book.state == LIVE:
                 book.add_to_level(body["side"], body["price_dollars"], body["delta_fp"], at)
-            elif not self.resync_needed:
+            else:
                 raise ValueError(f"Delta for {body.get('market_ticker')} before its snapshot")
         elif kind == "error":
             logger.warning("Kalshi feed error: %s", msg.get("msg"))
@@ -151,10 +151,13 @@ class KalshiFeed(WebSocketFeed):
         if last is None or seq == last + 1:
             return True
         logger.warning("Kalshi sequence gap on subscription %s (%s then %s); resyncing", sid, last, seq)
+        self._request_resync()
+        return False
+
+    def _request_resync(self):
+        super()._request_resync()
         for book in self.books.values():
             book.mark(RESYNCING)
-        self.resync_needed = True
-        return False
 
     # ---------- what the rest of ArbCheck reads ----------
 

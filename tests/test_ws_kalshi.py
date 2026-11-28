@@ -121,6 +121,42 @@ def test_negative_level_is_an_error(tmp_path):
         feed.handle(delta(2, "yes", "0.41", "-81"), AT)
 
 
+def test_invalid_delta_hides_books_until_reconnect(tmp_path):
+    feed = live_feed(tmp_path)
+    feed.clock = lambda: AT
+    stop = asyncio.Event()
+
+    class Socket:
+        async def ping(self):
+            return asyncio.get_running_loop().create_future()
+
+        async def recv(self):
+            stop.set()
+            return delta(2, "yes", "0.41", "-81")
+
+    asyncio.run(feed._read(Socket(), stop))
+
+    assert feed.connected and feed.resync_needed
+    assert {row["state"] for row in feed.status()} == {RESYNCING}
+    assert feed.order_books() == []
+    fresh_snapshot = snapshot(3, yes=[("0.45", "7")], no=[("0.50", "9")])
+    feed.handle(fresh_snapshot, AT)
+    assert feed.order_books() == []
+    feed._on_disconnect()
+    feed._on_connect(AT)
+    assert feed.order_books() == []
+    feed.handle(fresh_snapshot, AT)
+    assert {row["state"] for row in feed.status()} == {LIVE}
+    assert len(feed.order_books()) == 2
+
+def test_subscription_change_hides_retained_books_until_reconnect(tmp_path):
+    feed = live_feed(tmp_path)
+    new_pair = dict(PAIR, id="other", kalshi_ticker="OTHER")
+    assert feed.set_pairs([PAIR, new_pair])
+    assert {row["state"] for row in feed.status()} == {RESYNCING}
+    assert feed.order_books() == []
+
+
 def test_status_has_both_outcomes_and_errors_are_only_logged(tmp_path):
     feed = live_feed(tmp_path)
     feed.handle(json.dumps({"type": "error", "id": 1, "msg": {"code": 8, "msg": "Unknown market"}}), AT)

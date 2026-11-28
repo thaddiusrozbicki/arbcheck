@@ -56,6 +56,9 @@ class WebSocketFeed:
     def connect_kwargs(self):
         return {}
 
+    def _request_resync(self):
+        self.resync_needed = True
+
     def ready(self):
         """False if the feed can't run at all (missing credentials, say). Checked before each connect."""
         return True
@@ -130,7 +133,7 @@ class WebSocketFeed:
                     self.handle(text, at)
                 except (ValueError, KeyError, TypeError) as exc:
                     logger.warning("Bad %s message, resyncing: %s", self.exchange, exc)
-                    self.resync_needed = True
+                    self._request_resync()
             if (at - self.last_heard).total_seconds() > SILENCE_SECONDS:
                 logger.warning("%s feed silent for %ds; reconnecting", self.exchange, SILENCE_SECONDS)
                 return got_any
