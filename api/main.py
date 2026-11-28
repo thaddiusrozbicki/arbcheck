@@ -9,11 +9,12 @@ Then open http://localhost:8000. On a server, drop --reload.
 
 import os
 from contextlib import contextmanager
+from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from api import service
+from api import service, treasury
 from poller import db
 
 SITE_DIR = os.environ.get("ARBCHECK_SITE", "mockups")
@@ -59,6 +60,13 @@ def opportunities(limit: int = 100):
     """The opportunity log, newest first, including gaps that are open right now."""
     with database() as con:
         return service.list_opportunities(con, limit)
+
+
+@app.get("/api/treasury-benchmark")
+def treasury_benchmark(holding_days: int = Query(ge=1)):
+    """Treasury comparison for the holding period shown on pair detail."""
+    today = datetime.now(service.EASTERN).date()
+    return {"benchmark": treasury.current_benchmark(today, holding_days)}
 
 
 @app.get("/api/results")
