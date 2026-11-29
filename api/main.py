@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
-from api import service
+from api import graph, service
 from poller import db
 
 SITE_DIR = os.environ.get("ARBCHECK_SITE", "mockups")
@@ -59,6 +59,11 @@ def opportunities(limit: int = 100):
     """The opportunity log, newest first, including gaps that are open right now."""
     with database() as con:
         return service.list_opportunities(con, limit)
+
+
+@app.get("/api/graph")
+def market_graph():
+    return graph.graph_snapshot()
 
 
 @app.get("/api/results")
