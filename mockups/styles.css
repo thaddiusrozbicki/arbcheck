@@ -419,3 +419,30 @@ textarea { min-height: 84px; resize: vertical; }
 }
 tr.is-open td { background: color-mix(in srgb, var(--edge) 10%, transparent); }
 .feed .neg { color: var(--over); }
+
+/* ---------- Rule check and feed status ---------- */
+
+.verdict { font-weight: 700; }
+.verdict.equivalent { color: var(--edge-ink); }
+.verdict.different { color: var(--over); }
+.verdict.uncertain { color: var(--muted); }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.badge {
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.badge.yes { color: var(--edge-ink); border-color: var(--edge); }
+.badge.no { color: var(--over); border-color: var(--over); }
+.diff-list { margin: 10px 0 0; padding: 0; list-style: none; }
+.diff-list li { padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.diff-list .cat { font-weight: 650; text-transform: capitalize; }
+.quote { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.feed-state { font-weight: 650; }
+.feed-state.live { color: var(--kalshi); }
+.feed-state.resyncing { color: var(--edge-ink); }
+.feed-state.disconnected { color: var(--over); }
+.funnel-row.tradable .funnel-bar span { background: var(--edge); }
+.grid-2 + .grid-2 { margin-top: 20px; }

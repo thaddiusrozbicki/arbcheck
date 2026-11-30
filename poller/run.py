@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 COLLECTORS = {"kalshi": collect_kalshi, "polymarket": collect_polymarket}
 NORMALIZERS = {"kalshi": normalize_kalshi, "polymarket": normalize_polymarket}
 
+# Every book from the latest cycle, approved or not. The website shows prices for all active
+# pairs, while poll_once only returns approved pairs' books, so only those ever reach sizing.
+_cycle_books = []
+_noted_unapproved = set()
+
 
 def poll_once(checker=None):
     books = []
@@ -38,14 +43,20 @@ def poll_once(checker=None):
             try:
                 records = collect(pair)
                 logger.info("%s %s: saved %d order books",exchange, pair.get("id", "unknown"), len(records),)
-                if pair.get("rules_verified") is not True:
-                    logger.info("Skipping opportunity estimates for %s: admin rules approval required", pair["id"])
-                    continue
+                approved = pair.get("rules_verified") is True
+                if not approved and pair.get("id") not in _noted_unapproved:
+                    _noted_unapproved.add(pair.get("id"))
+                    logger.info("Showing prices for %s on the website, but no opportunity estimates "
+                                "until an admin approves its rules", pair.get("id"))
                 for record in records:
                     try:
-                        books.extend(NORMALIZERS[exchange](record))
+                        normalized = NORMALIZERS[exchange](record)
                     except (ValueError, TypeError, KeyError):
                         logger.exception("Invalid %s book for %s", exchange, pair["id"])
+                        continue
+                    _cycle_books.extend(normalized)
+                    if approved:
+                        books.extend(normalized)
             except Exception:
                 logger.exception("%s collection failed for pair %r", exchange, pair)
     return books
@@ -94,11 +105,13 @@ def main(argv=None):
     try:
         while True:
             started = time.monotonic()
+            _cycle_books.clear()
             books = poll_once(checker)
             closed = log_cycle(checker, books) if checker is not None else []
             if con is not None:
                 open_now = checker.open_entries() if checker is not None else []
-                db.save_cycle(con, books, closed, open_now)
+                # Save every pair's prices for the website, not just the approved ones
+                db.save_cycle(con, list(_cycle_books) or books, closed, open_now)
             if args.once:
                 break
             time.sleep(max(0, args.interval - (time.monotonic() - started)))

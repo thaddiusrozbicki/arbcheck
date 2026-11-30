@@ -10,8 +10,12 @@ const STATUS = {
   no_gap: ["nogap", "No gap"],
   stale: ["stale", "Stale price"],
   not_verified: ["review", "Rules not verified"],
+  resyncing: ["stale", "Feed resyncing"],
+  feed_disconnected: ["stale", "Feed disconnected"],
   no_data: ["stale", "Waiting for data"],
 };
+
+const VERDICT = { equivalent: "Same event", different: "Different", uncertain: "Uncertain" };
 
 const RESULT = {
   tradable: ["ready", "Tradable"],
@@ -52,6 +56,19 @@ function capitalize(text) {
 
 function money(dollars) {
   return dollars == null ? "None" : `$${Number(dollars).toFixed(2)}`;
+}
+
+function pctText(value) {
+  if (value == null) return "None";
+  if (Math.abs(value) >= 10000) return value > 0 ? "Over 10,000%" : "Under −10,000%";
+  return `${value.toFixed(1)}%`;
+}
+
+function secondsText(seconds) {
+  if (seconds == null) return "None";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds < 3600) return seconds % 60 === 0 ? `${seconds / 60} min` : `${(seconds / 60).toFixed(1)} min`;
+  return `${(seconds / 3600).toFixed(1)} hr`;
 }
 
 function etTime(iso, withDate = true, withSeconds = true) {
@@ -186,7 +203,9 @@ const NO_PLAN_REASON = {
   no_gap: "YES plus NO costs at least $1.00, so there's nothing to capture.",
   fees_wipe_it_out: "There's a gap, but fees are bigger than it.",
   below_minimum: "There's a gap, but it's under the 1¢ minimum after fees.",
-  not_verified: "An admin hasn't verified that this pair's rules match.",
+  not_verified: "An admin hasn't approved this pair's rules and fees yet.",
+  resyncing: "A live feed is resyncing one of these books, so its prices can't be trusted yet. The plan comes back once both books are live and fresh.",
+  feed_disconnected: "A live feed lost its connection for one of these books. The plan comes back once both books are live and fresh.",
   no_data: "Waiting for prices from both exchanges.",
   trade_plan_ready: "No size makes money after fees right now.",
 };
@@ -241,8 +260,68 @@ function planHTML(d) {
       <dt>Payout either way</dt><dd>${money(plan.payout)}</dd>
       <dt>Profit</dt><dd class="profit">${money(plan.profit)}</dd>
       <dt>Return</dt><dd>${plan.return_pct.toFixed(2)}%</dd>
-      <dt>Annualized return</dt><dd>${plan.annualized_pct == null ? "None" : plan.annualized_pct.toFixed(1) + "%"}</dd>
+      <dt>Annualized, simple</dt><dd>${pctText(plan.annualized_pct)}</dd>
+      <dt>Annualized, compounded</dt><dd>${pctText(plan.compounded_pct)}</dd>
     </dl>`;
+}
+
+function ruleCheckHTML(d) {
+  const a = d.approval || {};
+  const badges = `<div class="badges">
+      <span class="badge ${a.rules_approved ? "yes" : "no"}">${a.rules_approved ? "Rules approved by admin" : "Rules not approved by admin"}</span>
+      <span class="badge ${a.fees_reviewed ? "yes" : "no"}">${a.fees_reviewed ? "Fees reviewed" : "Fees not reviewed"}</span>
+    </div>`;
+  const r = d.rule_review;
+  if (!r) {
+    return `<h2 id="rule-h">Rule check</h2>${badges}
+      <p class="muted">The AI rule checker hasn't reviewed this pair yet. Run <code>python -m scripts.check_rules</code> to add a review.</p>`;
+  }
+  const confidence = typeof r.confidence === "number" ? `${Math.round(r.confidence * 100)}% confidence` : "";
+  const warnings = [];
+  if (r.status !== "completed") warnings.push("The automated review didn't finish, so treat this pair as unreviewed.");
+  if (r.outdated) warnings.push("This pair changed after its last review, so the verdict may be out of date.");
+  const diffs = r.differences.length
+    ? `<ul class="diff-list">${r.differences.map((x) => `
+        <li><span class="cat">${esc((x.category || "other").replace("_", " "))}</span>: ${esc(x.description)}
+          ${x.scenario ? `<span class="quote">Scenario: ${esc(x.scenario)}</span>` : ""}
+          ${x.kalshi_quote ? `<span class="quote">Kalshi: “${esc(x.kalshi_quote)}”</span>` : ""}
+          ${x.polymarket_quote ? `<span class="quote">Polymarket: “${esc(x.polymarket_quote)}”</span>` : ""}
+        </li>`).join("")}</ul>`
+    : "";
+  const unsure = r.uncertainties.length
+    ? `<p class="small" style="margin:12px 0 4px"><b>Open questions</b></p><ul class="diff-list">${r.uncertainties.map((u) => `<li>${esc(u)}</li>`).join("")}</ul>`
+    : "";
+  return `<h2 id="rule-h">Rule check</h2>${badges}
+    <p><span class="verdict ${esc(r.verdict)}">AI verdict: ${esc(VERDICT[r.verdict] || r.verdict)}</span> <span class="muted">${confidence}</span></p>
+    ${warnings.map((w) => `<p class="notice">${w}</p>`).join("")}
+    <p>${esc(r.summary || "")}</p>
+    ${diffs}${unsure}
+    <p class="small muted" style="margin:12px 0 0">Reviewed ${etTime(r.reviewed_at, true, false)} ET by ${esc(r.model || "the rule checker")}. The checker only advises. An admin approves pairs.</p>`;
+}
+
+function feedHTML(d) {
+  if (!d.feed || !d.feed.length) {
+    return `<h2 id="feed-h">Feed status</h2>
+      <p class="muted">No live feed data for this pair yet. Prices come from regular polling.</p>`;
+  }
+  const rows = d.feed.map((f) => {
+    const state = f.current ? `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`
+                            : '<span class="muted">Not running</span>';
+    return `<tr><td>${f.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</td><td>${esc(f.outcome)}</td>
+      <td>${state}</td><td>${f.last_heard ? ageHTML(f.last_heard) : '<span class="muted">Never</span>'}</td></tr>`;
+  }).join("");
+  const notLive = d.feed.filter((f) => f.current && f.state !== "live");
+  const note = !d.feed_active
+    ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
+    : notLive.length
+      ? "Trade plans for this pair stay hidden until every book is live again."
+      : "Every book is live. A book that starts resyncing hides the trade plan until it recovers.";
+  return `<h2 id="feed-h">Feed status</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Exchange</th><th scope="col">Side</th><th scope="col">State</th><th scope="col">Last heard</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    <p class="small muted" style="margin:10px 0 0">${note}</p>`;
 }
 
 async function renderPair() {
@@ -266,6 +345,8 @@ async function renderPair() {
     <span>Kalshi <b>${esc(d.kalshi_ticker || "")}</b></span>
     <span>${esc(capitalize(d.category))}</span>`;
   document.getElementById("plan").innerHTML = planHTML(d);
+  document.getElementById("rule-check").innerHTML = ruleCheckHTML(d);
+  document.getElementById("feed-panel").innerHTML = feedHTML(d);
   document.getElementById("books").innerHTML = d.books.length
     ? d.books.map((b) => bookHTML(b, d.trade_plan)).join('<div style="height:20px"></div>') +
       (d.trade_plan ? '<p class="small muted">Highlighted levels are part of the trade plan.</p>' : "")
@@ -346,6 +427,29 @@ async function renderResults() {
   document.getElementById("bar-survived").style.width = `${(100 * r.survived_fees / total).toFixed(1)}%`;
   document.getElementById("count-all").textContent = r.gaps_before_fees;
   document.getElementById("count-survived").textContent = r.survived_fees;
+  document.getElementById("bar-depth").style.width = `${(100 * r.survived_at_depth / total).toFixed(1)}%`;
+  document.getElementById("count-depth").textContent = r.survived_at_depth;
+  document.getElementById("depth-label").textContent = `Survived fees with at least ${r.min_executable_contracts} contracts`;
+  document.getElementById("depth-note").textContent = r.gaps_before_fees
+    ? `${r.survived_fees_pct}% of gaps survived fees, and ${r.survived_at_depth_pct}% did with enough contracts to actually place an order. ` +
+      `${r.tradable_at_depth} of those also cleared the 1¢ minimum.`
+    : "";
+  document.getElementById("stat-simple").textContent = pctText(r.median_annualized_pct);
+  document.getElementById("stat-compounded").textContent = pctText(r.median_compounded_pct);
+  const life = r.lifespans;
+  document.getElementById("life-median").textContent = life.gaps
+    ? (life.median_seconds == null ? "Over half still open" : secondsText(life.median_seconds))
+    : "None";
+  document.getElementById("life-closed").textContent = life.seen_closing;
+  document.getElementById("life-lost").textContent = life.lost_track;
+  document.getElementById("life-checkpoints").innerHTML = life.gaps
+    ? life.still_open_after.map((c) => `
+        <div class="funnel-row">
+          <span>Still open after ${secondsText(c.seconds)}</span>
+          <div class="funnel-bar"><span style="width:${c.pct}%"></span></div>
+          <span class="funnel-count">${c.pct}%</span>
+        </div>`).join("")
+    : '<p class="muted">No gaps logged yet.</p>';
   document.getElementById("survivors-h").textContent = `How big the ${r.survived_fees} survivors were`;
   document.getElementById("stat-edge").textContent = r.median_net_edge == null ? "None" : cents(r.median_net_edge, 2);
   document.getElementById("stat-size").textContent = r.median_size == null ? "None" : `${Math.round(r.median_size).toLocaleString()} pairs`;

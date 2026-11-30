@@ -40,6 +40,28 @@ These match the opportunity logger, because the API uses the same code.
 
 - A price older than 5 seconds never produces a trade plan. Ages count up in the browser between refreshes.
 - A trade plan needs at least 1 cent of edge per pair after fees.
-- A pair with `"verified": false` in `pairs.json` never gets a trade plan.
+- A pair never gets a trade plan until an admin sets `"rules_verified": true` and a reviewed `fee_config` in `pairs.json`.
+- While the WebSocket runner is running, a book that's resyncing or disconnected hides the trade plan. It comes back on its own once every book is live and fresh. Feed rows older than 30 seconds are ignored, since that means the runner is off.
 - Fees come from `poller/fees.py` and sizes come from `poller/sizing.py`, so the numbers change when those do.
 - Scanner only. No buy buttons, no accounts, no money.
+
+## Pair page extras
+
+- **Rule check** shows the admin approval, the newest AI review from `data/derived/rule_reviews.jsonl` (verdict, confidence, summary, each difference with quotes from both exchanges, open questions), and a warning if the pair changed after its review. Set `ARBCHECK_RULE_REVIEWS` to read reviews from somewhere else.
+- **Feed status** shows each WebSocket book as live, resyncing, or disconnected, and when it was last heard from.
+- **Trade plans** show both simple and compounded annualized returns.
+
+## Results page extras
+
+- **Executable depth** counts gaps that survived fees with at least 5 contracts, Polymarket's minimum order size, so they could actually be placed.
+- **Annualized returns** use each survivor's return per pair at the best prices, over the days from when it opened to when the pair resolves.
+- **Lifespans** use a Kaplan-Meier estimate, so gaps that were still open or lost to a quiet feed count as open for as long as we watched them instead of being treated as closed.
+
+## Scoring the rule checker
+
+```
+python -m scripts.check_rules            # needs OPENAI_API_KEY and OPENAI_MODEL
+python -m scripts.score_rule_checker     # compares the newest reviews with the team's verdicts
+```
+
+The team's verdict is a pair's `manual_verdict` (equivalent, different, or uncertain) if set, otherwise `rules_verified`. The report lists agreement, dangerous misses (checker said equivalent, team said no), overly cautious calls, failed reviews, and differences the team's notes mention that the checker didn't flag.
