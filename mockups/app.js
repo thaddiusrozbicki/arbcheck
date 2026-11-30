@@ -315,12 +315,13 @@ function feedHTML(d) {
       <p class="muted">No live feed data for this pair yet. Prices come from regular polling.</p>`;
   }
   const rows = d.feed.map((f) => {
-    const state = f.current ? `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`
-                            : '<span class="muted">Not running</span>';
+    const state = !f.current ? '<span class="muted">Not running</span>'
+      : !f.last_heard ? '<span class="muted">Not started</span>'
+      : `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`;
     return `<tr><td>${f.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</td><td>${esc(f.outcome)}</td>
       <td>${state}</td><td>${f.last_heard ? ageHTML(f.last_heard) : '<span class="muted">Never</span>'}</td></tr>`;
   }).join("");
-  const notLive = d.feed.filter((f) => f.current && f.state !== "live");
+  const notLive = d.feed.filter((f) => f.current && f.last_heard && f.state !== "live");
   const note = !d.feed_active
     ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
     : notLive.length
