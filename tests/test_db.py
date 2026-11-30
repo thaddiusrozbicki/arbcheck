@@ -93,3 +93,28 @@ def test_feed_status_is_replaced_per_exchange(tmp_path):
     db.save_feed_status(con, "polymarket", [dict(row, state="resyncing")], "2026-11-16T15:00:07+00:00")
     rows = con.execute("SELECT exchange, outcome, state FROM feed_status ORDER BY exchange, outcome").fetchall()
     assert [tuple(r) for r in rows] == [("kalshi", "YES", "live"), ("polymarket", "YES", "resyncing")]
+
+
+def test_book_source_and_change_time_are_saved(tmp_path):
+    from dataclasses import replace
+    con = db.connect(tmp_path / "a.db")
+    at = "2026-11-30T15:00:00+00:00"
+    db.save_books(con, [replace(book("YES", "0.41", at), source="websocket",
+                                updated_at="2026-11-30T14:59:58+00:00")])
+    row = con.execute("SELECT source, updated_at FROM latest_books").fetchone()
+    assert (row["source"], row["updated_at"]) == ("websocket", "2026-11-30T14:59:58+00:00")
+
+
+def test_old_database_files_get_the_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE latest_books (pair_id TEXT NOT NULL, exchange TEXT NOT NULL, outcome TEXT NOT NULL,"
+                " market TEXT, asks TEXT NOT NULL, fetched_at TEXT NOT NULL, PRIMARY KEY (pair_id, exchange, outcome))")
+    old.execute("INSERT INTO latest_books VALUES ('fed', 'kalshi', 'YES', 'M', '[]', '2026-11-01T00:00:00+00:00')")
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    row = con.execute("SELECT * FROM latest_books").fetchone()
+    assert row["fetched_at"] == "2026-11-01T00:00:00+00:00" and row["source"] is None
+    db.connect(path).close()   # running it again is fine

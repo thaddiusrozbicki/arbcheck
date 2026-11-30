@@ -22,7 +22,7 @@ import argparse
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -150,6 +150,20 @@ class Observation:
     best_size: int             # sizing engine's best size after fees (0 if fees wipe it out)
     best_profit: Decimal       # sizing engine's profit after fees at best_size
     size_capped: bool
+    quotes: tuple = field(default=(), compare=False)   # where each leg's price came from, see quote_json
+
+
+def quote_json(book: OrderBook, price: Decimal) -> dict:
+    """Which book a leg's price came from and how current it was."""
+    return {
+        "exchange": book.exchange,
+        "market": book.market,
+        "outcome": book.outcome,
+        "price": _money(price),
+        "source": book.source,
+        "fetched_at": book.fetched_at,   # last time we knew the book was current
+        "updated_at": book.updated_at,   # last time the book changed (WebSocket only)
+    }
 
 
 def observe(first: OrderBook, second: OrderBook, at: datetime, fee_model) -> Observation | None:
@@ -188,6 +202,7 @@ def observe(first: OrderBook, second: OrderBook, at: datetime, fee_model) -> Obs
         best_size=sizing.best_trade.quantity,
         best_profit=sizing.best_trade.estimated_profit,
         size_capped=size >= MAX_CONTRACTS,
+        quotes=(quote_json(first, p1), quote_json(second, p2)),
     )
 
 
@@ -286,6 +301,8 @@ class OpportunityTracker:
             "best_fee": _money(best.fee),
             "best_net_edge": _money(best.net_edge),
             "price_ages_at_best": [round(best.first_age, 3), round(best.second_age, 3)],
+            "quotes_at_open": list(first.quotes),
+            "quotes_at_best": list(best.quotes),
             "max_size": big.size,
             "max_gross_profit": _money(big.gross_profit),
             "best_trade_size": best.best_size,

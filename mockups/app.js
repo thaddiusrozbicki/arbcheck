@@ -210,6 +210,13 @@ const NO_PLAN_REASON = {
   trade_plan_ready: "No size makes money after fees right now.",
 };
 
+function quoteText(leg) {
+  const via = leg.source === "websocket" ? "live feed" : "REST poll";
+  let text = `Quote from ${via}, current at <time datetime="${esc(leg.quote_at)}">${esc(etTime(leg.quote_at))} ET</time>`;
+  if (leg.updated_at) text += `, last changed <time datetime="${esc(leg.updated_at)}">${esc(etTime(leg.updated_at))} ET</time>`;
+  return `${text}.`;
+}
+
 function fillsText(leg) {
   const parts = leg.fills.map(([price, size]) => `${Number(size).toLocaleString()} at ${cents(price, 1)}`);
   return `${parts.join(" and ")}, for ${money(leg.cost)}. Price ${Math.round(leg.price_age_seconds)}s old.`;
@@ -249,7 +256,7 @@ function planHTML(d) {
   const legs = plan.legs.map((l) => `
     <li><span class="leg-title ${l.exchange === "kalshi" ? "k" : "p"}">Buy ${plan.quantity.toLocaleString()} ${l.outcome} on ${l.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</span>
         <span class="leg-detail">${fillsText(l)}</span>
-        <span class="leg-detail">Quote <time datetime="${esc(l.quote_at)}">${esc(etTime(l.quote_at))} ET</time></span></li>`).join("");
+        <span class="leg-detail">${quoteText(l)}</span></li>`).join("");
   const fees = plan.legs.map((l) => `<dt>${l.exchange === "kalshi" ? "Kalshi" : "Polymarket"} fee</dt><dd>${money(l.fees)}</dd>`).join("");
   return `<h2 id="plan-h">Best trade plan</h2>
     <p class="small muted">${esc(d.best.direction.replace("kalshi", "Kalshi").replace("polymarket", "Polymarket"))}</p>

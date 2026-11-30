@@ -67,7 +67,8 @@ def load_books(con: sqlite3.Connection) -> dict[tuple[str, str, str], OrderBook]
     for row in con.execute("SELECT * FROM latest_books"):
         asks = tuple(AskLevel(Decimal(p), Decimal(s)) for p, s in json.loads(row["asks"]))
         books[(row["pair_id"], row["exchange"], row["outcome"])] = OrderBook(
-            row["exchange"], row["pair_id"], row["market"] or "", row["outcome"], asks, row["fetched_at"])
+            row["exchange"], row["pair_id"], row["market"] or "", row["outcome"], asks, row["fetched_at"],
+            row["source"] or "rest", row["updated_at"])
     return books
 
 
@@ -82,6 +83,8 @@ def book_json(book: OrderBook, now: datetime, levels: int = BOOK_LEVELS_SHOWN) -
         "market": book.market,
         "fetched_at": book.fetched_at,
         "age_seconds": round(age_seconds(book, now), 1),
+        "source": book.source,
+        "updated_at": book.updated_at,
         "asks": [[_f(level.price, 4), _f(level.size, 2)] for level in book.asks[:levels]],
     }
 
@@ -216,6 +219,44 @@ def apply_feed_gate(result: dict, first: OrderBook, second: OrderBook, feed: dic
     return result
 
 
+def _seconds_ago(value, now: datetime) -> float | None:
+    try:
+        return round((now - opp.parse_time(value)).total_seconds(), 1) if value else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def feeds(con: sqlite3.Connection, now: datetime | None = None) -> dict:
+    """Every WebSocket book's state, plus a summary per exchange, for /api/feeds."""
+    now = now or utcnow()
+    rows = []
+    for row in sorted(load_feed_status(con, now).values(),
+                      key=lambda r: (r["exchange"], r["pair_id"], r["outcome"])):
+        rows.append({**row,
+                     "updated_seconds_ago": _seconds_ago(row["updated_at"], now),
+                     "last_heard_seconds_ago": _seconds_ago(row["last_heard"], now)})
+    exchanges = {}
+    for row in rows:
+        summary = exchanges.setdefault(row["exchange"], {
+            "running": False, "books": 0, "states": {}, "last_heard": None, "checked_at": None})
+        summary["books"] += 1
+        summary["running"] = summary["running"] or row["current"]
+        summary["states"][row["state"]] = summary["states"].get(row["state"], 0) + 1
+        for key in ("last_heard", "checked_at"):
+            if row[key] and (summary[key] is None or row[key] > summary[key]):
+                summary[key] = row[key]
+    for summary in exchanges.values():
+        summary["last_heard_seconds_ago"] = _seconds_ago(summary["last_heard"], now)
+        summary["all_live"] = summary["running"] and set(summary["states"]) == {"live"}
+    return {
+        "now": now.isoformat(),
+        "status_max_age_seconds": FEED_STATUS_MAX_AGE,
+        "max_price_age_seconds": opp.MAX_AGE_SECONDS,
+        "exchanges": exchanges,
+        "books": rows,
+    }
+
+
 def feed_rows_for(pair_id: str, feed: dict) -> list[dict]:
     rows = [r for (pid, _, _), r in feed.items() if pid == pair_id]
     return sorted(rows, key=lambda r: (r["exchange"], r["outcome"]))
@@ -325,8 +366,14 @@ def days_until(resolution_date: str | None, now: datetime) -> int | None:
     return max(1, remaining) if remaining >= 0 else None
 
 
-def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datetime, *, fee_model) -> dict | None:
-    """Sizes the trade with the team's sizing engine. None if no size makes money."""
+def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datetime, *, fee_model,
+               feed: dict | None = None) -> dict | None:
+    """Sizes the trade with the team's sizing engine. None if no size makes money.
+
+    Each leg says which quote it used: the market and outcome, whether it came from the REST
+    poller or the WebSocket feed, when the book was last known current (fetched_at), when it
+    last changed (updated_at), and the feed's state for that book.
+    """
     sizing = size_direction(first, second, fee_model, max_contracts=opp.MAX_CONTRACTS)
     trade = sizing.best_trade
     if trade.quantity < 1:
@@ -338,6 +385,10 @@ def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datet
             "market": book.market,
             "outcome": leg.outcome,
             "quote_at": book.fetched_at,
+            "source": book.source,
+            "fetched_at": book.fetched_at,
+            "updated_at": book.updated_at,
+            "feed_state": book_feed_state(feed or {}, book.pair_id, book.exchange, book.outcome),
             "fills": [[_f(f.price, 4), _f(f.size, 2)] for f in leg.fills],
             "cost": _f(leg.cost, 2),
             "fees": _f(leg.fees, 2),
@@ -400,7 +451,8 @@ def pair_detail(con: sqlite3.Connection, pair_id: str, pairs=None, now: datetime
         result, first, second = best
         detail["books"] = [book_json(first, now), book_json(second, now)]
         if result["status"] == "trade_plan_ready":
-            detail["trade_plan"] = trade_plan(first, second, days, now, fee_model=pair_fee_model(pair))
+            detail["trade_plan"] = trade_plan(first, second, days, now, fee_model=pair_fee_model(pair),
+                                              feed=feed)
     return detail
 
 
