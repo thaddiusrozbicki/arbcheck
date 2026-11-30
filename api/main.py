@@ -14,7 +14,8 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from api import service, treasury
+from api import service, treasury, graph
+
 from poller import db
 
 SITE_DIR = os.environ.get("ARBCHECK_SITE", "mockups")
@@ -62,6 +63,9 @@ def opportunities(limit: int = 100):
         return service.list_opportunities(con, limit)
 
 
+@app.get("/api/graph")
+def market_graph():
+    return graph.graph_snapshot()
 @app.get("/api/treasury-benchmark")
 def treasury_benchmark(holding_days: int = Query(ge=1)):
     """Treasury comparison for the holding period shown on pair detail."""
