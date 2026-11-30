@@ -1,5 +1,6 @@
 """Tests for api/service.py, the numbers the website shows. No web server needed."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
@@ -38,7 +39,9 @@ def fresh_db(tmp_path, books):
 
 
 def test_fresh_gap_gets_a_trade_plan(tmp_path):
-    con = fresh_db(tmp_path, books_at(NOW - timedelta(seconds=1)))
+    books = books_at(NOW - timedelta(seconds=1))
+    books[1] = replace(books[1], fetched_at=(NOW - timedelta(seconds=2)).isoformat())
+    con = fresh_db(tmp_path, books)
     [p] = service.list_pairs(con, pairs=[PAIR], now=NOW)
     assert p["status"] == "trade_plan_ready"
     assert p["best"]["direction"] == "kalshi YES + polymarket NO"
@@ -47,6 +50,9 @@ def test_fresh_gap_gets_a_trade_plan(tmp_path):
 
     d = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)
     plan = d["trade_plan"]
+    assert [(leg["exchange"], leg["market"], leg["outcome"], leg["quote_at"]) for leg in plan["legs"]] == [
+        (book.exchange, book.market, book.outcome, book.fetched_at) for book in books[:2]
+    ]
     assert plan["payout"] == plan["quantity"] > 0
     assert plan["total_cost"] == round(plan["contracts_cost"] + plan["fees"], 2)
     assert d["days_to_resolution"] == 25

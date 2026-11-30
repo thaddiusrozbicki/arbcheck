@@ -7,7 +7,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from api import main, service  # noqa: E402
+from api import main, service, treasury
 from poller import db  # noqa: E402
 
 PAIR = {"id": "fed", "name": "Fed hikes 25 bps in December", "category": "economics",
@@ -42,3 +42,12 @@ def test_website_is_served(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "app.js" in r.text
+
+
+def test_treasury_benchmark_route_passes_through_holding_period(client, monkeypatch):
+    monkeypatch.setattr(treasury, "current_benchmark", lambda as_of, days: {"holding_days": days})
+    assert client.get("/api/treasury-benchmark?holding_days=25").json() == {
+        "benchmark": {"holding_days": 25},
+    }
+    assert client.get("/api/treasury-benchmark?holding_days=0").status_code == 422
+    assert 'id="treasury-benchmark"' in client.get("/pair.html").text
