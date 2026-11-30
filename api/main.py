@@ -9,11 +9,13 @@ Then open http://localhost:8000. On a server, drop --reload.
 
 import os
 from contextlib import contextmanager
+from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from api import graph, service
+from api import service, treasury, graph
+
 from poller import db
 
 SITE_DIR = os.environ.get("ARBCHECK_SITE", "mockups")
@@ -64,6 +66,11 @@ def opportunities(limit: int = 100):
 @app.get("/api/graph")
 def market_graph():
     return graph.graph_snapshot()
+@app.get("/api/treasury-benchmark")
+def treasury_benchmark(holding_days: int = Query(ge=1)):
+    """Treasury comparison for the holding period shown on pair detail."""
+    today = datetime.now(service.EASTERN).date()
+    return {"benchmark": treasury.current_benchmark(today, holding_days)}
 
 
 @app.get("/api/results")

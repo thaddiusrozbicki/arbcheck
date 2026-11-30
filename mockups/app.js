@@ -229,7 +229,8 @@ function planHTML(d) {
   }
   const legs = plan.legs.map((l) => `
     <li><span class="leg-title ${l.exchange === "kalshi" ? "k" : "p"}">Buy ${plan.quantity.toLocaleString()} ${l.outcome} on ${l.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</span>
-        <span class="leg-detail">${fillsText(l)}</span></li>`).join("");
+        <span class="leg-detail">${fillsText(l)}</span>
+        <span class="leg-detail">Quote <time datetime="${esc(l.quote_at)}">${esc(etTime(l.quote_at))} ET</time></span></li>`).join("");
   const fees = plan.legs.map((l) => `<dt>${l.exchange === "kalshi" ? "Kalshi" : "Polymarket"} fee</dt><dd>${money(l.fees)}</dd>`).join("");
   return `<h2 id="plan-h">Best trade plan</h2>
     <p class="small muted">${esc(d.best.direction.replace("kalshi", "Kalshi").replace("polymarket", "Polymarket"))}</p>
@@ -243,6 +244,36 @@ function planHTML(d) {
       <dt>Return</dt><dd>${plan.return_pct.toFixed(2)}%</dd>
       <dt>Annualized return</dt><dd>${plan.annualized_pct == null ? "None" : plan.annualized_pct.toFixed(1) + "%"}</dd>
     </dl>`;
+}
+
+async function renderTreasury(d) {
+  const panel = document.getElementById("treasury-benchmark");
+  const request = String(Number(panel.dataset.request || 0) + 1);
+  panel.dataset.request = request;
+  const days = d.trade_plan?.days_to_resolution ?? d.days_to_resolution;
+  let benchmark;
+  if (days) {
+    try {
+      ({ benchmark } = await getJSON(`/api/treasury-benchmark?holding_days=${days}`));
+    } catch {
+      benchmark = null;
+    }
+  }
+  if (panel.dataset.request !== request) return;
+  if (!benchmark) {
+    panel.textContent = days ? "Treasury benchmark unavailable for this holding period."
+      : "A resolution date is needed to estimate the holding period.";
+    return;
+  }
+  const trade = d.trade_plan;
+  panel.innerHTML = `<dl class="figures">
+    <dt>Annual coupon-equivalent rate</dt><dd>${benchmark.rate_pct.toFixed(2)}%</dd>
+    <dt>Bill maturity</dt><dd>${benchmark.maturity_weeks} weeks · ${etDate(benchmark.maturity_date)}</dd>
+    <dt>Observation date</dt><dd>${etDate(benchmark.observation_date)}</dd>
+    <dt>Estimated T-bill return over ${benchmark.holding_days} days</dt><dd>${benchmark.holding_return_pct.toFixed(3)}%</dd>
+    ${trade ? `<dt>Trade return after fees over the same period</dt><dd>${trade.return_pct.toFixed(2)}%</dd>` : ""}
+    </dl>
+    <p class="small"><a href="${esc(benchmark.source_url)}">U.S. Treasury Daily Bill Rates</a></p>`;
 }
 
 async function renderPair() {
@@ -266,6 +297,7 @@ async function renderPair() {
     <span>Kalshi <b>${esc(d.kalshi_ticker || "")}</b></span>
     <span>${esc(capitalize(d.category))}</span>`;
   document.getElementById("plan").innerHTML = planHTML(d);
+  void renderTreasury(d);
   document.getElementById("books").innerHTML = d.books.length
     ? d.books.map((b) => bookHTML(b, d.trade_plan)).join('<div style="height:20px"></div>') +
       (d.trade_plan ? '<p class="small muted">Highlighted levels are part of the trade plan.</p>' : "")
