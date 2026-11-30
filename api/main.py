@@ -56,6 +56,13 @@ def pair(pair_id: str):
     return detail
 
 
+@app.get("/api/feeds")
+def feeds():
+    """WebSocket feed state for every book: live, resyncing, or disconnected, and when each last changed."""
+    with database() as con:
+        return service.feeds(con)
+
+
 @app.get("/api/opportunities")
 def opportunities(limit: int = 100):
     """The opportunity log, newest first, including gaps that are open right now."""

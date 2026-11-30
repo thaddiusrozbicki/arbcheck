@@ -239,3 +239,13 @@ def test_answered_pings_are_logged_as_heartbeats_and_keep_books_current(tmp_path
     replayed._on_connect(AT)
     replayed.handle(ws_feed.HEARTBEAT, AT + timedelta(seconds=9))   # replay reads them as "still alive"
     assert replayed.last_heard == AT + timedelta(seconds=9)
+
+
+def test_books_say_they_came_from_the_live_feed_and_when_they_changed(tmp_path):
+    feed = live_feed(tmp_path)
+    later = AT + timedelta(seconds=2)
+    feed.handle(delta(2, "no", "0.59", "-120"), later)
+    yes, no = feed.order_books()
+    assert {b.source for b in (yes, no)} == {"websocket"}
+    assert yes.updated_at == no.updated_at == later.isoformat()   # one Kalshi book covers both outcomes
+    assert yes.asks[0] == AskLevel(D("0.42"), D("50"))            # the 0.59 NO bid is gone from YES asks

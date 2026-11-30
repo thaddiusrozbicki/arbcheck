@@ -38,6 +38,12 @@ def test_log_and_results(client):
     assert client.get("/api/results").json()["gaps_before_fees"] == 0
 
 
+def test_feeds(client):
+    r = client.get("/api/feeds")
+    assert r.status_code == 200
+    assert r.json()["exchanges"] == {} and r.json()["books"] == []
+
+
 def test_website_is_served(client):
     r = client.get("/")
     assert r.status_code == 200

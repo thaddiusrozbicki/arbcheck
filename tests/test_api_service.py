@@ -139,3 +139,51 @@ def test_future_books_hide_the_plan(tmp_path):
     detail = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)
     assert detail["status"] == "stale"
     assert detail["trade_plan"] is None
+
+
+def feed_row(exchange, outcome, market, state="live", at=NOW):
+    return {"pair_id": "fed", "outcome": outcome, "market": market, "state": state,
+            "updated_at": (at - timedelta(seconds=3)).isoformat(), "last_heard": (at - timedelta(seconds=1)).isoformat()}
+
+
+def test_trade_plan_legs_say_which_quote_they_used(tmp_path):
+    at = NOW - timedelta(seconds=1)
+    changed = (NOW - timedelta(seconds=3)).isoformat()
+    books = [replace(b, source="websocket", updated_at=changed) for b in books_at(at)]
+    con = fresh_db(tmp_path, books)
+    db.save_feed_status(con, "kalshi", [feed_row("kalshi", o, "kalshi-YES") for o in ("YES", "NO")], NOW.isoformat())
+    db.save_feed_status(con, "polymarket", [feed_row("polymarket", "NO", "polymarket-NO"),
+                                            feed_row("polymarket", "YES", "polymarket-YES")], NOW.isoformat())
+    detail = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW, reviews={})
+    k, p = detail["trade_plan"]["legs"]
+    assert (k["exchange"], k["market"], k["outcome"], p["exchange"], p["market"], p["outcome"]) == (
+        "kalshi", "kalshi-YES", "YES", "polymarket", "polymarket-NO", "NO")
+    for leg in (k, p):
+        assert (leg["source"], leg["fetched_at"], leg["quote_at"], leg["updated_at"], leg["feed_state"]) == (
+            "websocket", at.isoformat(), at.isoformat(), changed, "live")
+    assert detail["books"][0]["source"] == "websocket" and detail["books"][0]["updated_at"] == changed
+
+
+def test_rest_books_have_no_change_time_or_feed_state(tmp_path):
+    con = fresh_db(tmp_path, books_at(NOW - timedelta(seconds=1)))
+    leg = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW, reviews={})["trade_plan"]["legs"][0]
+    assert (leg["source"], leg["updated_at"], leg["feed_state"]) == ("rest", None, None)
+
+
+def test_feeds_summary(tmp_path):
+    con = db.connect(tmp_path / "site.db")
+    db.save_feed_status(con, "kalshi", [feed_row("kalshi", "YES", "K"), feed_row("kalshi", "NO", "K")], NOW.isoformat())
+    db.save_feed_status(con, "polymarket", [feed_row("polymarket", "YES", "1", state="resyncing"),
+                                            feed_row("polymarket", "NO", "2")],
+                        (NOW - timedelta(seconds=60)).isoformat())   # runner stopped a minute ago
+    out = service.feeds(con, now=NOW)
+    assert out["exchanges"]["kalshi"] == {
+        "running": True, "books": 2, "states": {"live": 2}, "all_live": True,
+        "last_heard": (NOW - timedelta(seconds=1)).isoformat(), "last_heard_seconds_ago": 1.0,
+        "checked_at": NOW.isoformat()}
+    poly = out["exchanges"]["polymarket"]
+    assert (poly["running"], poly["all_live"], poly["states"]) == (False, False, {"resyncing": 1, "live": 1})
+    assert [(r["exchange"], r["outcome"]) for r in out["books"]] == [
+        ("kalshi", "NO"), ("kalshi", "YES"), ("polymarket", "NO"), ("polymarket", "YES")]
+    assert out["books"][0]["updated_seconds_ago"] == 3.0
+    assert service.feeds(db.connect(tmp_path / "empty.db"), now=NOW)["exchanges"] == {}
