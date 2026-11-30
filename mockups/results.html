@@ -31,7 +31,7 @@
     <p class="lead" id="lead">Loading results.</p>
 
     <section class="panel" aria-labelledby="funnel-h">
-      <h2 id="funnel-h">How many gaps survived fees</h2>
+      <h2 id="funnel-h">How many gaps survived</h2>
       <div class="funnel">
         <div class="funnel-row">
           <span>Gaps before fees</span>
@@ -43,7 +43,13 @@
           <div class="funnel-bar"><span id="bar-survived" style="width:0%"></span></div>
           <span class="funnel-count" id="count-survived">0</span>
         </div>
+        <div class="funnel-row tradable">
+          <span id="depth-label">Survived fees at executable depth</span>
+          <div class="funnel-bar"><span id="bar-depth" style="width:0%"></span></div>
+          <span class="funnel-count" id="count-depth">0</span>
+        </div>
       </div>
+      <p class="small muted" id="depth-note" style="margin:12px 0 0"></p>
     </section>
 
     <h2 id="survivors-h">How big the survivors were</h2>
@@ -54,7 +60,23 @@
         <div><dt>Median profit</dt><dd id="stat-profit">None</dd></div>
         <div><dt>Largest profit</dt><dd id="stat-largest">None</dd></div>
       </dl>
+      <dl class="stats" style="margin-top:18px">
+        <div><dt>Median annualized, simple</dt><dd id="stat-simple">None</dd></div>
+        <div><dt>Median annualized, compounded</dt><dd id="stat-compounded">None</dd></div>
+      </dl>
     </div>
+    <p class="small muted">Annualized returns use the return per pair at the best prices after fees, over the days from when the gap opened to when the pair resolves.</p>
+
+    <h2>How long gaps lasted</h2>
+    <div class="panel">
+      <dl class="stats">
+        <div><dt>Median lifespan</dt><dd id="life-median">None</dd></div>
+        <div><dt>Gaps seen closing</dt><dd id="life-closed">0</dd></div>
+        <div><dt>Lost track of</dt><dd id="life-lost">0</dd></div>
+      </dl>
+      <div class="funnel" id="life-checkpoints" style="margin-top:18px"></div>
+    </div>
+    <p class="small muted">Lifespans use a Kaplan-Meier estimate. Gaps that were still open when the poller stopped, or whose feed went quiet, count as open for as long as we watched them instead of being treated as closed. Timing is only as precise as the poll interval.</p>
     <p class="small muted" id="fee-note"></p>
   </main>
 </body>
