@@ -16,10 +16,15 @@ from poller.livebook import DISCONNECTED, RESYNCING, RawLog
 
 logger = logging.getLogger(__name__)
 
-PING_SECONDS = 5          # keepalive interval; a reply also proves the books are current
+PING_SECONDS = 2          # keepalive interval; a reply proves the books are current, and the
+                          # engine ignores quotes older than 5 seconds, so this has to be well under 5
 SILENCE_SECONDS = 30      # no reply or message for this long means the connection is dead
 MIN_RESYNC_SECONDS = 10   # don't reconnect more often than this when a feed asks to resync
 MAX_BACKOFF_SECONDS = 60
+
+# Written to the raw log when a protocol ping is answered. Pongs are WebSocket control frames, so
+# without this line replay can't tell a quiet but healthy feed from a dead one.
+HEARTBEAT = '{"type": "heartbeat"}'
 
 
 def utc_now():
@@ -119,13 +124,14 @@ class WebSocketFeed:
                 await self.keepalive(ws)
                 last_ping = loop.time()
             try:
-                text = await asyncio.wait_for(ws.recv(), timeout=1)
+                text = await asyncio.wait_for(ws.recv(), timeout=0.5)
             except asyncio.TimeoutError:
                 text = None
             at = self.clock()
             if self._pong is not None and self._pong.done():
                 self._pong = None
                 self.last_heard = at
+                self.raw.write(HEARTBEAT, at)
             if text is not None:
                 got_any = True
                 self.raw.write(text if isinstance(text, str) else text.decode("utf-8", "replace"), at)
