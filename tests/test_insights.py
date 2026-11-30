@@ -102,7 +102,7 @@ def test_old_feed_rows_are_ignored_when_the_runner_is_off(tmp_path):
 
 
 def test_kalshi_row_for_one_side_covers_the_whole_market():
-    feed = {("fed", "kalshi", "YES"): {"state": "resyncing", "current": True}}
+    feed = {("fed", "kalshi", "YES"): {"state": "resyncing", "current": True, "last_heard": NOW.isoformat()}}
     assert service.book_feed_state(feed, "fed", "kalshi", "NO") == "resyncing"
     assert service.book_feed_state(feed, "fed", "polymarket", "NO") is None
 
@@ -262,3 +262,12 @@ def test_unapproved_pair_prices_reach_the_website_but_never_get_sized(monkeypatc
     [shown] = service.list_pairs(con, pairs=[pair], now=NOW)
     assert shown["status"] == "not_verified"
     assert shown["best"]["kalshi_price"] == 0.41
+
+
+def test_feed_that_never_connected_does_not_hide_plans(tmp_path):
+    con = site_db(tmp_path)
+    row = {**feed_row("kalshi", "YES", "disconnected"), "last_heard": None, "updated_at": None}
+    set_feed(con, "kalshi", [row])
+    d = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW, reviews={})
+    assert d["status"] == "trade_plan_ready"
+    assert d["trade_plan"] is not None

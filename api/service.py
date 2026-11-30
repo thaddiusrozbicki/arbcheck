@@ -198,7 +198,9 @@ def book_feed_state(feed: dict, pair_id: str, exchange: str, outcome: str) -> st
         rows = [row]
     else:
         rows = [r for (pid, ex, _), r in feed.items() if pid == pair_id and ex == exchange]
-    states = [r["state"] for r in rows if r["current"]]
+    # A feed that never connected (no API key, or the runner just started) says nothing about
+    # this book, so it doesn't hide plans. Polled prices still follow the 5-second rule.
+    states = [r["state"] for r in rows if r["current"] and r.get("last_heard")]
     if not states:
         return None
     return max(states, key=lambda state: FEED_STATE_ORDER.get(state, 2))
