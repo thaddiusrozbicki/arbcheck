@@ -1,4 +1,5 @@
-# Keeps the poller running on the server and restarts it after crashes or reboots.
+# Keeps the REST poller running on the server and restarts it after crashes or reboots.
+# It saves raw data and prices as a backup; arbcheck-ws runs the engine on the live books.
 #   sudo cp deploy/arbcheck-poller.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now arbcheck-poller
 [Unit]
@@ -9,7 +10,7 @@ Wants=network-online.target
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/arbcheck
-ExecStart=/home/ubuntu/arbcheck/.venv/bin/python -m poller.run --interval 10
+ExecStart=/home/ubuntu/arbcheck/.venv/bin/python -m poller.run --interval 10 --no-opportunities
 Restart=always
 RestartSec=10
 

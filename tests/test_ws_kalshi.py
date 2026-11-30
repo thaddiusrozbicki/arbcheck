@@ -3,7 +3,7 @@
 import asyncio
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
 import pytest
@@ -205,3 +205,37 @@ def test_signed_connect_and_reconnect_after_a_gap(tmp_path, monkeypatch):
     assert feed.resyncs == 1
     assert feed.books["KXFED-26DEC-H25"].levels("yes") == [["0.45", "7"]]   # from the second snapshot
     assert len(list(tmp_path.rglob("kalshi_ws/*/*.jsonl"))) == 1
+
+
+def test_answered_pings_are_logged_as_heartbeats_and_keep_books_current(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_feed, "PING_SECONDS", 0.2)
+    key, path = write_key(tmp_path)
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(snapshot(1, yes=[("0.40", "100")], no=[("0.58", "50")]))
+        await ws.wait_closed()   # then silence: no deltas, only pings answered by the library
+
+    async def scenario():
+        async with websockets.serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            feed = KalshiFeed([PAIR], raw_dir=tmp_path, url=f"ws://127.0.0.1:{port}",
+                              key_id="test-key", key_path=str(path), env="prod")
+            stop = asyncio.Event()
+            task = asyncio.create_task(feed.run(stop))
+            await asyncio.sleep(1.5)
+            heard, changed = feed.last_heard, feed.books["KXFED-26DEC-H25"].updated_at
+            books = feed.order_books()
+            stop.set()
+            await asyncio.wait_for(task, timeout=5)
+            return heard, changed, books
+
+    heard, changed, books = asyncio.run(asyncio.wait_for(scenario(), timeout=15))
+    assert heard > changed   # pings kept the feed current after the last book change
+    assert len(books) == 2 and books[0].fetched_at == heard.isoformat()
+    lines = [json.loads(l)["raw"] for p in tmp_path.rglob("kalshi_ws/*/*.jsonl") for l in p.read_text().splitlines()]
+    assert lines.count(ws_feed.HEARTBEAT) >= 3
+    replayed = KalshiFeed([PAIR], raw_dir=tmp_path / "replay", key_id="k", key_path="x", env="prod")
+    replayed._on_connect(AT)
+    replayed.handle(ws_feed.HEARTBEAT, AT + timedelta(seconds=9))   # replay reads them as "still alive"
+    assert replayed.last_heard == AT + timedelta(seconds=9)

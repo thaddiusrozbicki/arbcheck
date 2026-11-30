@@ -36,7 +36,7 @@ poller/livebook.py        in-memory order books kept current by the WebSocket fe
 poller/ws_feed.py         connection, keepalive, reconnect, and raw logging shared by both feeds
 poller/ws_kalshi.py       Kalshi WebSocket feed (signed, read-only key) with sequence-gap resync
 poller/ws_polymarket.py   Polymarket WebSocket feed with drift detection and resync
-poller/ws_run.py          runs the WebSocket feeds and writes feed status for the site
+poller/ws_run.py          runs the WebSocket feeds, the engine on their live books, and feed status
 deploy/                   systemd services and nightly raw data compression for the server
 scripts/lookup_pair.py    finds tickers and token IDs for new pairs
 tests/                    pytest tests
