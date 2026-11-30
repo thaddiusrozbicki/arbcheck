@@ -14,6 +14,7 @@ import statistics
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pairs import load_pairs
 from poller import opportunities as opp
@@ -23,6 +24,7 @@ from poller.sizing import size_direction
 
 ONE = Decimal("1")
 BOOK_LEVELS_SHOWN = 10
+EASTERN = ZoneInfo("America/New_York")
 
 # The AI rule checker (scripts/check_rules.py) appends one review per pair per run here.
 RULE_REVIEWS_PATH = Path(os.environ.get("ARBCHECK_RULE_REVIEWS", "data/derived/rule_reviews.jsonl"))
@@ -317,9 +319,10 @@ def days_until(resolution_date: str | None, now: datetime) -> int | None:
     if not resolution_date:
         return None
     try:
-        return max(1, (date.fromisoformat(resolution_date) - now.date()).days)
+        remaining = (date.fromisoformat(resolution_date) - now.astimezone(EASTERN).date()).days
     except ValueError:
         return None
+    return max(1, remaining) if remaining >= 0 else None
 
 
 def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datetime, *, fee_model) -> dict | None:
@@ -332,7 +335,9 @@ def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datet
     for leg, book in zip(trade.legs, (first, second)):
         legs.append({
             "exchange": leg.exchange,
+            "market": book.market,
             "outcome": leg.outcome,
+            "quote_at": book.fetched_at,
             "fills": [[_f(f.price, 4), _f(f.size, 2)] for f in leg.fills],
             "cost": _f(leg.cost, 2),
             "fees": _f(leg.fees, 2),
