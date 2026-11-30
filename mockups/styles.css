@@ -448,12 +448,24 @@ tr.is-open td { background: color-mix(in srgb, var(--edge) 10%, transparent); }
 .funnel-row.tradable .funnel-bar span { background: var(--edge); }
 .grid-2 + .grid-2 { margin-top: 20px; }
 
-.market-graph {
+.market-graph { margin-block: 22px; }
+.graph-markets {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(100px, .52fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  margin-block: 22px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.graph-connections { display: grid; gap: 8px; }
+.graph-event-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 16px;
+}
+.graph-event-input input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 7px 10px;
+  font: inherit;
 }
 .graph-node, .graph-edge {
   color: var(--ink);
@@ -482,43 +494,6 @@ tr.is-open td { background: color-mix(in srgb, var(--edge) 10%, transparent); }
   font-size: .9rem;
 }
 .graph-prices b { color: var(--ink); }
-.graph-connection {
-  position: relative;
-  display: grid;
-  place-items: center;
-  text-align: center;
-}
-.graph-connection:has(.graph-edge)::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  top: 50%;
-  border-top: 2px solid var(--focus);
-}
-.graph-connection:has(.graph-edge)::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  border-top: 2px solid var(--focus);
-  border-right: 2px solid var(--focus);
-  transform: translateY(-50%) rotate(45deg);
-}
-.graph-edge { position: relative; padding: 7px 15px; }
+.graph-edge { padding: 12px 15px; text-align: left; }
+.graph-edge .graph-prices { margin-top: 4px; }
 .graph-details { margin-top: 16px; }
-
-@media (max-width: 560px) {
-  .market-graph { grid-template-columns: 1fr; }
-  .graph-connection { min-height: 64px; }
-  .graph-connection:has(.graph-edge)::before {
-    inset: 0 auto 0 50%;
-    border-top: 0;
-    border-left: 2px solid var(--focus);
-  }
-  .graph-connection:has(.graph-edge)::after {
-    inset: auto auto 0 calc(50% + 1px);
-    transform: translateX(-50%) rotate(135deg);
-  }
-}

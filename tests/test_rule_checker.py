@@ -114,15 +114,32 @@ def test_collection_extracts_terms_and_checks_identity(pair, monkeypatch):
             result = response(None)
             result.content = b"mock-pdf"
             return result
-        return response([{"slug": pair["poly_slug"], "description": "Polymarket settlement rules",
+        if "closed=true" not in url:
+            return response([])
+        return response([{"slug": pair["poly_slug"], "description": 'Settlement uses the "Close".\nA tie resolves No.',
                           "clobTokenIds": json.dumps([pair["poly_yes_token"], pair["poly_no_token"]])}])
     sources, errors = collect_rule_sources(pair, get)
     assert not errors
     assert len(sources) == 3
+    assert 'Settlement uses the "Close".\nA tie resolves No.' in sources[-1]["text"]
+    assert "closed=true" in sources[-1]["url"]
     assert all(len(s["sha256"]) == 64 for s in sources)
     wrong = dict(pair, poly_no_token="wrong")
     _, errors = collect_rule_sources(wrong, get)
     assert errors
+
+
+def test_retries_unsupported_quotes_without_accepting_them(pair, sources):
+    invalid = different()
+    invalid["differences"][0]["kalshi"]["quote"] = "Invented rule"
+    reviews = iter([invalid, different()])
+
+    def post(url, **kwargs):
+        return response({"status": "completed", "output": [{"content": [
+            {"type": "output_text", "text": json.dumps(next(reviews))}]}]})
+
+    reviewer = OpenAIRuleReviewer("test-key", "test-model", post)
+    assert reviewer(pair, sources) == different()
 
 
 def test_network_failure_does_not_leak_credentials(pair):

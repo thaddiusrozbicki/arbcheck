@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS latest_books (
     market     TEXT,
     asks       TEXT NOT NULL,   -- JSON list of [price, size], best price first
     fetched_at TEXT NOT NULL,   -- UTC, ISO format
+    quote_at   TEXT,            -- last update to the quoted side, UTC
     PRIMARY KEY (pair_id, exchange, outcome)
 );
 
@@ -74,6 +75,11 @@ def connect(path=None) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=10000")
     con.executescript(SCHEMA)
+    if "quote_at" not in {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if "quote_at" not in {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}:
+                con.execute("ALTER TABLE latest_books ADD COLUMN quote_at TEXT")
     return con
 
 
@@ -86,17 +92,18 @@ def save_books(con: sqlite3.Connection, books) -> None:
     rows = [
         (b.pair_id, b.exchange, b.outcome, b.market,
          json.dumps([[str(level.price), str(level.size)] for level in b.asks]),
-         b.fetched_at)
+         b.fetched_at, b.quote_at)
         for b in books
     ]
     con.executemany(
         """
-        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at, quote_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (pair_id, exchange, outcome) DO UPDATE SET
             market = excluded.market,
             asks = excluded.asks,
-            fetched_at = excluded.fetched_at
+            fetched_at = excluded.fetched_at,
+            quote_at = excluded.quote_at
         WHERE excluded.fetched_at >= latest_books.fetched_at
         """,
         rows,

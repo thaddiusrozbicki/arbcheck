@@ -11,6 +11,7 @@ import os
 from contextlib import contextmanager
 from datetime import datetime
 
+import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
@@ -64,8 +65,18 @@ def opportunities(limit: int = 100):
 
 
 @app.get("/api/graph")
-def market_graph():
-    return graph.graph_snapshot()
+def market_graph(
+    event: str = Query(default=graph.DEFAULT_EVENT, max_length=200, pattern=f"^{graph.SLUG.pattern}$"),
+):
+    try:
+        snapshot = graph.graph_snapshot(event)
+    except (requests.RequestException, ValueError):
+        raise HTTPException(status_code=502, detail="Polymarket event data is unavailable")
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Polymarket event not found")
+    return snapshot
+
+
 @app.get("/api/treasury-benchmark")
 def treasury_benchmark(holding_days: int = Query(ge=1)):
     """Treasury comparison for the holding period shown on pair detail."""

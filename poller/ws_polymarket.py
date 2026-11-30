@@ -129,6 +129,7 @@ class PolymarketFeed(WebSocketFeed):
             asks = [{"price": p, "size": s} for p, s in book.levels("asks")]
             books += normalize_polymarket({"pair_id": pair_id, "outcome": outcome,
                                            "fetched_at": self.last_heard.isoformat(),
+                                           "quote_at": book.side_updated_at["asks"].isoformat(),
                                            "book": {"asset_id": token, "asks": asks}})
         return books
 

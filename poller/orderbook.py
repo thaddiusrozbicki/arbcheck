@@ -17,6 +17,7 @@ class OrderBook:
     outcome: Literal["YES", "NO"]
     asks: tuple[AskLevel, ...]
     fetched_at: str
+    quote_at: str | None = None
 
 
 def _level(price, size, *, complement=False):
@@ -44,7 +45,8 @@ def normalize_kalshi(record):
             for price, size in (record["book"].get(side) or [])
         )
         books.append(OrderBook("kalshi", record["pair_id"], record["ticker"],
-                               outcome, asks, record["fetched_at"]))
+                               outcome, asks, record["fetched_at"],
+                               record.get("quote_times", {}).get(outcome)))
     return books
 
 
@@ -55,4 +57,4 @@ def normalize_polymarket(record):
     book = record["book"]
     asks = _sorted(_level(level["price"], level["size"]) for level in book["asks"])
     return [OrderBook("polymarket", record["pair_id"], str(book["asset_id"]),
-                      outcome, asks, record["fetched_at"])]
+                      outcome, asks, record["fetched_at"], record.get("quote_at"))]

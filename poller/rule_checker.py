@@ -12,7 +12,7 @@ import requests
 from poller.kalshi import KALSHI_API
 from poller.polymarket import GAMMA_API
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 HTTP_TIMEOUT = (5, 60)
 MAX_SOURCE_CHARACTERS = 120_000
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -27,8 +27,11 @@ Return equivalent only if the supplied rules establish identical payouts,
 including exceptional cases. Return different for an established mismatch, and
 uncertain for missing, ambiguous, contradictory, or insufficient rules.
 Confidence is your confidence in the verdict, not a probability of safe trading.
-For every difference give a concrete scenario and short verbatim quotes from
-both exchanges, citing source IDs. Missing evidence belongs in uncertainties.
+For every difference give a concrete scenario and a short, contiguous quote
+copied exactly from each cited source's text. Do not paraphrase, change
+punctuation, or use ellipses to splice passages. If either source lacks a
+supporting quote, leave that finding out of differences and explain it in
+uncertainties.
 Do not approve trades or claim an admin has approved anything.
 """
 
@@ -59,6 +62,11 @@ def _get_json(url, get):
     return response.json()
 
 
+def _market_text(market, fields):
+    """Keep rule prose available for literal quotations, including punctuation and line breaks."""
+    return "\n".join(f"{field}: {market[field]}" for field in fields if market.get(field) is not None)
+
+
 def collect_rule_sources(pair, get=requests.get):
     sources, errors = [], []
 
@@ -79,11 +87,9 @@ def collect_rule_sources(pair, get=requests.get):
         primary = market.get("rules_primary")
         if not isinstance(primary, str) or not primary.strip():
             raise ValueError("Kalshi primary rules missing")
-        add("kalshi_market", "kalshi", url, json.dumps({
-            key: market.get(key) for key in (
+        add("kalshi_market", "kalshi", url, _market_text(market, (
                 "ticker", "title", "yes_sub_title", "no_sub_title",
-                "rules_primary", "rules_secondary", "close_time", "expiration_time")
-        }, ensure_ascii=False))
+                "rules_primary", "rules_secondary", "close_time", "expiration_time")))
         series_ticker = ticker.split("-", 1)[0]
         series_url = f"{KALSHI_API}/series/{quote(series_ticker, safe='')}"
         series = _get_json(series_url, get)["series"]
@@ -107,6 +113,10 @@ def collect_rule_sources(pair, get=requests.get):
         url = GAMMA_API + "?" + urlencode({"slug": pair["poly_slug"]})
         markets = _get_json(url, get)
         matches = [m for m in markets if m.get("slug") == pair["poly_slug"]]
+        if not matches:
+            url += "&closed=true"
+            markets = _get_json(url, get)
+            matches = [m for m in markets if m.get("slug") == pair["poly_slug"]]
         if len(matches) != 1:
             raise ValueError("Expected exactly one Polymarket market")
         market = matches[0]
@@ -116,53 +126,55 @@ def collect_rule_sources(pair, get=requests.get):
             raise ValueError("Polymarket token identity mismatch")
         if not isinstance(market.get("description"), str) or not market["description"].strip():
             raise ValueError("Polymarket description missing")
-        add("polymarket_market", "polymarket", url, json.dumps({
-            key: market.get(key) for key in (
+        add("polymarket_market", "polymarket", url, _market_text(market, (
                 "slug", "question", "description", "resolutionSource",
-                "endDate", "outcomes", "clobTokenIds")
-        }, ensure_ascii=False))
+                "endDate", "outcomes", "clobTokenIds")))
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
         errors.append(f"Polymarket rules unavailable ({type(exc).__name__}); check source manually")
     return sources, errors
 
 
+class ReviewValidationError(ValueError):
+    pass
+
+
 def validate_review(review, sources):
     if not isinstance(review, dict) or set(review) != set(REVIEW_SCHEMA["properties"]):
-        raise ValueError("Invalid review fields")
+        raise ReviewValidationError("Invalid review fields")
     if review["verdict"] not in ("equivalent", "different", "uncertain"):
-        raise ValueError("Invalid verdict")
+        raise ReviewValidationError("Invalid verdict")
     confidence = review["confidence"]
     if type(confidence) not in (int, float) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
-        raise ValueError("Invalid confidence")
+        raise ReviewValidationError("Invalid confidence")
     if not isinstance(review["summary"], str) or not review["summary"].strip():
-        raise ValueError("Missing summary")
+        raise ReviewValidationError("Missing summary")
     differences, uncertainties = review["differences"], review["uncertainties"]
     if not isinstance(differences, list) or not isinstance(uncertainties, list):
-        raise ValueError("Expected lists")
+        raise ReviewValidationError("Expected lists")
     if any(not isinstance(item, str) or not item.strip() for item in uncertainties):
-        raise ValueError("Invalid uncertainty")
+        raise ReviewValidationError("Invalid uncertainty")
     if review["verdict"] == "equivalent" and (differences or uncertainties):
-        raise ValueError("Equivalent verdict contradicts findings")
+        raise ReviewValidationError("Equivalent verdict contradicts findings")
     if review["verdict"] == "different" and not differences:
-        raise ValueError("Different verdict needs evidence")
+        raise ReviewValidationError("Different verdict needs evidence")
     if review["verdict"] == "uncertain" and not uncertainties:
-        raise ValueError("Uncertain verdict needs an explanation")
+        raise ReviewValidationError("Uncertain verdict needs an explanation")
     indexed = {s["id"]: s for s in sources}
     for difference in differences:
         if set(difference) != {"category", "description", "scenario", "kalshi", "polymarket"}:
-            raise ValueError("Invalid difference fields")
+            raise ReviewValidationError("Invalid difference fields")
         if difference["category"] not in CATEGORIES:
-            raise ValueError("Invalid difference category")
+            raise ReviewValidationError("Invalid difference category")
         for key in ("description", "scenario"):
             if not isinstance(difference[key], str) or not difference[key].strip():
-                raise ValueError("Difference needs a description and scenario")
+                raise ReviewValidationError("Difference needs a description and scenario")
         for exchange in ("kalshi", "polymarket"):
             citation = difference[exchange]
             source = indexed.get(citation["source_id"])
             excerpt = citation["quote"]
             if (not source or source["exchange"] != exchange or not isinstance(excerpt, str)
                     or not excerpt.strip() or " ".join(excerpt.split()) not in " ".join(source["text"].split())):
-                raise ValueError("Unsupported evidence quote")
+                raise ReviewValidationError("Unsupported evidence quote")
     return review
 
 
@@ -171,9 +183,19 @@ class OpenAIRuleReviewer:
         self.api_key, self.model, self.post = api_key, model, post
 
     def __call__(self, pair, sources):
+        try:
+            return self._request(pair, sources, INSTRUCTIONS)
+        except ReviewValidationError as exc:
+            return self._request(pair, sources, INSTRUCTIONS + (
+                f"\nThe prior review failed validation: {exc}. Correct that issue before responding. "
+                "Use an uncertain verdict with an explanation if the evidence does not establish "
+                "equivalence or support a difference with exact quotes."
+            ))
+
+    def _request(self, pair, sources, instructions):
         response = self.post(OPENAI_RESPONSES_URL, timeout=HTTP_TIMEOUT,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json={"model": self.model, "store": False, "instructions": INSTRUCTIONS,
+            json={"model": self.model, "store": False, "instructions": instructions,
                   "input": json.dumps({"pair": {k: pair[k] for k in (
                       "id", "name", "kalshi_ticker", "poly_yes_token", "poly_no_token")},
                                        "sources": sources}),
@@ -205,9 +227,10 @@ def review_pair(pair, reviewer, collect=collect_rule_sources):
         review = validate_review(reviewer(pair, sources), sources)
     except Exception as exc:
         status = "failed"
+        reason = str(exc) if type(exc) is ReviewValidationError else f"Review failed ({type(exc).__name__})"
         review = {"verdict": "uncertain", "confidence": 0,
                   "summary": "Automated review unavailable; admin review required.",
-                  "differences": [], "uncertainties": errors or [f"Review failed ({type(exc).__name__})"]}
+                  "differences": [], "uncertainties": errors or [reason]}
     return {"pair_id": pair["id"], "reviewed_at": datetime.now(timezone.utc).isoformat(),
             "pair_sha256": hashlib.sha256(json.dumps(pair, sort_keys=True).encode()).hexdigest(),
             "model": reviewer.model, "prompt_version": PROMPT_VERSION,

@@ -139,3 +139,13 @@ def test_future_books_hide_the_plan(tmp_path):
     detail = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)
     assert detail["status"] == "stale"
     assert detail["trade_plan"] is None
+
+
+def test_trade_plan_reports_quote_time_separately_from_feed_freshness(tmp_path):
+    books = books_at(NOW)
+    quote_at = (NOW - timedelta(seconds=20)).isoformat()
+    books[0] = replace(books[0], quote_at=quote_at)
+    con = fresh_db(tmp_path, books)
+    plan = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)["trade_plan"]
+    assert plan["legs"][0]["quote_at"] == quote_at
+    assert plan["legs"][0]["price_age_seconds"] == 20

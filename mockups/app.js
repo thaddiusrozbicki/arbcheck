@@ -43,11 +43,20 @@ function cents(dollars, digits = 1) {
   return `${c.toFixed(c !== 0 && Math.abs(c) < 0.1 ? 2 : digits)}¢`;
 }
 
-function signedCents(dollars) {
+function signedCents(dollars, label = "") {
   if (dollars == null) return '<td class="num muted">None</td>';
-  const cls = dollars > 0 ? "pos" : "neg";
-  const sign = dollars > 0 ? "+" : "−";
-  return `<td class="num ${cls}">${sign}${cents(Math.abs(dollars))}</td>`;
+  const cls = dollars > 0 ? "pos" : dollars < 0 ? "neg" : "";
+  const sign = dollars > 0 ? "+" : dollars < 0 ? "−" : "";
+  const note = label ? `<span class="pair-meta">${esc(label)}</span>` : "";
+  return `<td class="num ${cls}">${sign}${cents(Math.abs(dollars))}${note}</td>`;
+}
+
+function pairEdgeHTML(best) {
+  const feedBlocked = Object.values(best?.feed_states ?? {}).some(state => state && state !== "live");
+  if (!best || best.stale || feedBlocked) return signedCents(null);
+  return best.net_edge == null
+    ? signedCents(best.gross_edge, "Before fees")
+    : signedCents(best.net_edge);
 }
 
 function capitalize(text) {
@@ -173,7 +182,7 @@ async function renderPairs() {
     const poly = b && b.polymarket_price != null
       ? `<span class="price p">${b.polymarket_side} ${cents(b.polymarket_price, 0)}</span>${ageHTML(b.polymarket_fetched_at)}`
       : `<span class="muted">No data</span>${ageHTML(b && b.polymarket_fetched_at)}`;
-    const edge = b && !b.stale && b.status !== "no_gap" ? signedCents(b.net_edge) : '<td class="num muted">None</td>';
+    const edge = pairEdgeHTML(b);
     return `
       <tr>
         <td><span class="pair-name"><a href="pair.html?id=${encodeURIComponent(p.id)}">${esc(p.name)}</a></span>

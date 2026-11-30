@@ -157,9 +157,10 @@ async def main_async(args):
     if not args.no_db:
         try:
             con = db.connect()
-            stale = db.mark_open_as_stale(con)
-            if stale:
-                logger.info("Marked %d gaps from the last run as stale", stale)
+            if not args.no_engine:
+                stale = db.mark_open_as_stale(con)
+                if stale:
+                    logger.info("Marked %d gaps from the last run as stale", stale)
         except Exception:
             logger.exception("Could not open the database; continuing without it")
     engine = None if args.no_engine else Engine(feeds, pairs, con)

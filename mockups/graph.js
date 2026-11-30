@@ -2,6 +2,10 @@
   const canvas = document.getElementById("market-graph");
   const status = document.getElementById("graph-status");
   const detail = document.getElementById("graph-details");
+  const title = document.getElementById("graph-event-title");
+  const form = document.getElementById("graph-event-form");
+  const input = document.getElementById("graph-event");
+  let eventSlug = new URLSearchParams(location.search).get("event") || "";
   let snapshot;
   let selected;
   let layout;
@@ -16,45 +20,60 @@
     return age >= 0 && age <= quoteExpiry ? cents(quote.ask) : "Stale";
   }
 
-  function nodeButton(node) {
-    return `<button type="button" class="graph-node" data-select="${esc(node.id)}" aria-pressed="false">
-      <strong>${esc(node.label)}</strong>
-      <span class="graph-prices"><span>YES <b data-yes>Unavailable</b></span>
-      <span>NO <b data-no>Unavailable</b></span></span>
-    </button>`;
+  function edgeKey(edge) {
+    return `edge:${edge.source}:${edge.target}`;
   }
 
   function drawGraph() {
-    const [first, second] = snapshot.nodes;
-    const [edge] = snapshot.edges;
-    const nextLayout = JSON.stringify([first.id, second.id, edge]);
-    if (layout !== nextLayout) {
-      const focused = document.activeElement?.dataset.select;
-      if (selected === "implication" && !edge) selected = first.id;
-      canvas.innerHTML = `${nodeButton(first)}
-        <div class="graph-connection">${edge
-          ? `<button type="button" class="graph-edge" data-select="implication" aria-pressed="false"
-              aria-label="${esc(first.label)} implies ${esc(second.label)}">${esc(edge.label)}</button>`
-          : '<span class="small muted">No verified connection</span>'}</div>
-        ${nodeButton(second)}`;
-      layout = nextLayout;
-      for (const button of canvas.querySelectorAll("[data-select]")) {
-        if (button.dataset.select === focused) button.focus();
-      }
+    const { nodes, edges } = snapshot;
+    const labels = new Map(nodes.map(node => [node.id, node.label]));
+    const nextLayout = JSON.stringify([snapshot.event, [...labels], edges]);
+    if (layout === nextLayout) return;
+
+    const focused = document.activeElement?.dataset.select;
+    canvas.innerHTML = edges.length ? `
+      <div class="graph-connections" aria-label="Implications">
+        ${edges.map(edge => `<button type="button" class="graph-edge" data-select="${esc(edgeKey(edge))}" aria-pressed="false">
+          <strong>${esc(labels.get(edge.source))} ${esc(edge.label)} → ${esc(labels.get(edge.target))}</strong>
+          <span class="graph-prices">
+            <span>YES · ${esc(labels.get(edge.target))} <b data-yes>Unavailable</b></span>
+            <span>NO · ${esc(labels.get(edge.source))} <b data-no>Unavailable</b></span>
+          </span>
+        </button>`).join("")}
+      </div>` : `
+      <div class="graph-markets">
+        ${nodes.map(node => `<button type="button" class="graph-node" data-select="${esc(node.id)}" aria-pressed="false">
+          <strong>${esc(node.label)}</strong>
+          <span class="graph-prices"><span>YES <b data-yes>Unavailable</b></span>
+          <span>NO <b data-no>Unavailable</b></span></span>
+        </button>`).join("")}
+      </div>
+      ${nodes.length > 1 ? '<p class="small muted">No verified connections.</p>' : ""}`;
+    layout = nextLayout;
+    if (!labels.has(selected) && !edges.some(edge => edgeKey(edge) === selected)) {
+      selected = edges.length ? edgeKey(edges[0]) : nodes[0]?.id;
+    }
+    for (const button of canvas.querySelectorAll("[data-select]")) {
+      if (button.dataset.select === focused) button.focus();
     }
   }
 
   function updatePrices() {
     if (!snapshot) return;
-    for (const node of snapshot.nodes) {
-      const button = canvas.querySelector(`[data-select="${CSS.escape(node.id)}"]`);
-      button.querySelector("[data-yes]").textContent = quoteLabel(node.quotes.YES);
-      button.querySelector("[data-no]").textContent = quoteLabel(node.quotes.NO);
+    const nodes = new Map(snapshot.nodes.map(node => [node.id, node]));
+    const rows = snapshot.edges.length
+      ? snapshot.edges.map(edge => [edgeKey(edge), nodes.get(edge.target).quotes.YES, nodes.get(edge.source).quotes.NO])
+      : snapshot.nodes.map(node => [node.id, node.quotes.YES, node.quotes.NO]);
+    for (const [key, yes, no] of rows) {
+      const button = canvas.querySelector(`[data-select="${CSS.escape(key)}"]`);
+      button.querySelector("[data-yes]").textContent = quoteLabel(yes);
+      button.querySelector("[data-no]").textContent = quoteLabel(no);
     }
     const closed = snapshot.nodes.every(node => node.status === "closed");
-    const hasPrice = snapshot.nodes.some(node =>
-      Object.values(node.quotes).some(quote => quote && quoteLabel(quote) !== "Stale"));
+    const hasPrice = rows.some(([, yes, no]) =>
+      [yes, no].some(quote => quote && quoteLabel(quote) !== "Stale"));
     const message = refreshFailed ? "Couldn’t refresh the market graph."
+      : !snapshot.nodes.length ? "This event has no markets."
       : closed ? "These markets are closed."
       : hasPrice ? "" : "Live quotes unavailable.";
     if (status.textContent !== message) status.textContent = message;
@@ -65,17 +84,16 @@
   }
 
   function drawSelection() {
-    const [edge] = snapshot.edges;
+    const edge = snapshot.edges.find(item => edgeKey(item) === selected);
     const node = snapshot.nodes.find(item => item.id === selected);
     const source = edge && snapshot.nodes.find(item => item.id === edge.source);
     const target = edge && snapshot.nodes.find(item => item.id === edge.target);
-    const edgeSelected = selected === "implication" && source && target;
-    const markup = edgeSelected
+    const markup = edge
       ? `<h2>${esc(source.label)} → ${esc(target.label)}</h2>
          <p>A YES on ${esc(source.label)} implies YES on ${esc(target.label)}. Both contracts use the same observation and settlement rules.</p>
-         <p>${esc(snapshot.settlement)}</p>
+         <p>${esc(source.settlement)}</p>
          <ul><li>${ruleLink(source)}</li><li>${ruleLink(target)}</li></ul>`
-      : node ? `<h2>${esc(node.label)}</h2><p>${esc(snapshot.settlement)}</p><p>${ruleLink(node)}</p>` : "";
+      : node ? `<h2>${esc(node.label)}</h2><p>${esc(node.settlement)}</p><p>${ruleLink(node)}</p>` : "";
     if (selectionMarkup !== markup) {
       detail.innerHTML = markup;
       selectionMarkup = markup;
@@ -93,19 +111,37 @@
     drawSelection();
   });
 
+  input.value = eventSlug;
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const value = input.value.trim();
+    const slug = value.match(/^https?:\/\/(?:www\.)?polymarket\.com\/event\/([a-z0-9-]+)(?:[/?#]|$)/i)?.[1] || value;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) {
+      input.setCustomValidity("Enter a Polymarket event URL or slug.");
+      input.reportValidity();
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("event", slug);
+    location.assign(url);
+  });
+  input.addEventListener("input", () => input.setCustomValidity(""));
+
   async function refresh() {
     if (loading) return;
     loading = true;
     try {
-      snapshot = await getJSON("/api/graph");
+      snapshot = await getJSON(eventSlug ? `/api/graph?event=${encodeURIComponent(eventSlug)}` : "/api/graph");
+      if (!eventSlug && !input.value) input.value = snapshot.event;
+      title.textContent = snapshot.title;
       refreshFailed = false;
-      selected ??= snapshot.edges.length ? "implication" : snapshot.nodes[0].id;
       drawGraph();
       drawSelection();
       updatePrices();
-    } catch {
+    } catch (error) {
       refreshFailed = true;
-      status.textContent = "Couldn’t refresh the market graph.";
+      status.textContent = error.message.endsWith("returned 404")
+        ? "Polymarket event not found." : "Couldn’t refresh the market graph.";
     } finally {
       loading = false;
     }
