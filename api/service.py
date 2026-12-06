@@ -67,8 +67,9 @@ def load_books(con: sqlite3.Connection) -> dict[tuple[str, str, str], OrderBook]
     for row in con.execute("SELECT * FROM latest_books"):
         asks = tuple(AskLevel(Decimal(p), Decimal(s)) for p, s in json.loads(row["asks"]))
         books[(row["pair_id"], row["exchange"], row["outcome"])] = OrderBook(
-            row["exchange"], row["pair_id"], row["market"] or "", row["outcome"], asks, row["fetched_at"],
-            row["source"] or "rest", row["updated_at"])
+            row["exchange"], row["pair_id"], row["market"] or "", row["outcome"], asks,
+            row["fetched_at"], quote_at=row["quote_at"], source=row["source"] or "rest",
+            updated_at=row["updated_at"])
     return books
 
 
@@ -200,7 +201,9 @@ def book_feed_state(feed: dict, pair_id: str, exchange: str, outcome: str) -> st
         rows = [row]
     else:
         rows = [r for (pid, ex, _), r in feed.items() if pid == pair_id and ex == exchange]
-    states = [r["state"] for r in rows if r["current"]]
+    # A feed that never connected (no API key, or the runner just started) says nothing about
+    # this book, so it doesn't hide plans. Polled prices still follow the 5-second rule.
+    states = [r["state"] for r in rows if r["current"] and r.get("last_heard")]
     if not states:
         return None
     return max(states, key=lambda state: FEED_STATE_ORDER.get(state, 2))
@@ -380,11 +383,12 @@ def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datet
         return None
     legs = []
     for leg, book in zip(trade.legs, (first, second)):
+        quote_at = book.quote_at or book.fetched_at
         legs.append({
             "exchange": leg.exchange,
             "market": book.market,
             "outcome": leg.outcome,
-            "quote_at": book.fetched_at,
+            "quote_at": quote_at,
             "source": book.source,
             "fetched_at": book.fetched_at,
             "updated_at": book.updated_at,
@@ -392,7 +396,7 @@ def trade_plan(first: OrderBook, second: OrderBook, days: int | None, now: datet
             "fills": [[_f(f.price, 4), _f(f.size, 2)] for f in leg.fills],
             "cost": _f(leg.cost, 2),
             "fees": _f(leg.fees, 2),
-            "price_age_seconds": round(age_seconds(book, now), 1),
+            "price_age_seconds": round((now - opp.parse_time(quote_at)).total_seconds(), 1),
         })
     contracts_cost = sum((leg.cost for leg in trade.legs), Decimal("0"))
     total_cost = contracts_cost + trade.fees

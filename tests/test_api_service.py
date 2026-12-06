@@ -187,3 +187,13 @@ def test_feeds_summary(tmp_path):
         ("kalshi", "NO"), ("kalshi", "YES"), ("polymarket", "NO"), ("polymarket", "YES")]
     assert out["books"][0]["updated_seconds_ago"] == 3.0
     assert service.feeds(db.connect(tmp_path / "empty.db"), now=NOW)["exchanges"] == {}
+
+
+def test_trade_plan_reports_quote_time_separately_from_feed_freshness(tmp_path):
+    books = books_at(NOW)
+    quote_at = (NOW - timedelta(seconds=20)).isoformat()
+    books[0] = replace(books[0], quote_at=quote_at)
+    con = fresh_db(tmp_path, books)
+    plan = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)["trade_plan"]
+    assert plan["legs"][0]["quote_at"] == quote_at
+    assert plan["legs"][0]["price_age_seconds"] == 20

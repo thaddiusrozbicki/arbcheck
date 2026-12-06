@@ -130,6 +130,7 @@ class PolymarketFeed(WebSocketFeed):
             books += normalize_polymarket({"pair_id": pair_id, "outcome": outcome,
                                            "fetched_at": self.last_heard.isoformat(),
                                            "source": "websocket", "updated_at": _iso(book.updated_at),
+                                           "quote_at": book.side_updated_at["asks"].isoformat(),
                                            "book": {"asset_id": token, "asks": asks}})
         return books
 

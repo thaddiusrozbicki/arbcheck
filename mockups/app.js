@@ -43,11 +43,20 @@ function cents(dollars, digits = 1) {
   return `${c.toFixed(c !== 0 && Math.abs(c) < 0.1 ? 2 : digits)}¢`;
 }
 
-function signedCents(dollars) {
+function signedCents(dollars, label = "") {
   if (dollars == null) return '<td class="num muted">None</td>';
-  const cls = dollars > 0 ? "pos" : "neg";
-  const sign = dollars > 0 ? "+" : "−";
-  return `<td class="num ${cls}">${sign}${cents(Math.abs(dollars))}</td>`;
+  const cls = dollars > 0 ? "pos" : dollars < 0 ? "neg" : "";
+  const sign = dollars > 0 ? "+" : dollars < 0 ? "−" : "";
+  const note = label ? `<span class="pair-meta">${esc(label)}</span>` : "";
+  return `<td class="num ${cls}">${sign}${cents(Math.abs(dollars))}${note}</td>`;
+}
+
+function pairEdgeHTML(best) {
+  const feedBlocked = Object.values(best?.feed_states ?? {}).some(state => state && state !== "live");
+  if (!best || best.stale || feedBlocked) return signedCents(null);
+  return best.net_edge == null
+    ? signedCents(best.gross_edge, "Before fees")
+    : signedCents(best.net_edge);
 }
 
 function capitalize(text) {
@@ -173,7 +182,7 @@ async function renderPairs() {
     const poly = b && b.polymarket_price != null
       ? `<span class="price p">${b.polymarket_side} ${cents(b.polymarket_price, 0)}</span>${ageHTML(b.polymarket_fetched_at)}`
       : `<span class="muted">No data</span>${ageHTML(b && b.polymarket_fetched_at)}`;
-    const edge = b && !b.stale && b.status !== "no_gap" ? signedCents(b.net_edge) : '<td class="num muted">None</td>';
+    const edge = pairEdgeHTML(b);
     return `
       <tr>
         <td><span class="pair-name"><a href="pair.html?id=${encodeURIComponent(p.id)}">${esc(p.name)}</a></span>
@@ -212,7 +221,7 @@ const NO_PLAN_REASON = {
 
 function quoteText(leg) {
   const via = leg.source === "websocket" ? "live feed" : "REST poll";
-  let text = `Quote from ${via}, current at <time datetime="${esc(leg.quote_at)}">${esc(etTime(leg.quote_at))} ET</time>`;
+  let text = `Quote from ${via}, current at <time datetime="${esc(leg.fetched_at)}">${esc(etTime(leg.fetched_at))} ET</time>`;
   if (leg.updated_at) text += `, last changed <time datetime="${esc(leg.updated_at)}">${esc(etTime(leg.updated_at))} ET</time>`;
   return `${text}.`;
 }
@@ -313,16 +322,20 @@ function feedHTML(d) {
       <p class="muted">No live feed data for this pair yet. Prices come from regular polling.</p>`;
   }
   const rows = d.feed.map((f) => {
-    const state = f.current ? `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`
-                            : '<span class="muted">Not running</span>';
+    const state = !f.current ? '<span class="muted">Not running</span>'
+      : !f.last_heard ? '<span class="muted">Not started</span>'
+      : `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`;
     return `<tr><td>${f.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</td><td>${esc(f.outcome)}</td>
       <td>${state}</td><td>${f.last_heard ? ageHTML(f.last_heard) : '<span class="muted">Never</span>'}</td></tr>`;
   }).join("");
-  const notLive = d.feed.filter((f) => f.current && f.state !== "live");
+  const notLive = d.feed.filter((f) => f.current && f.last_heard && f.state !== "live");
+  const notStarted = d.feed.some((f) => f.current && !f.last_heard);
   const note = !d.feed_active
-    ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
-    : notLive.length
-      ? "Trade plans for this pair stay hidden until every book is live again."
+  ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
+  : notLive.length
+    ? "Trade plans for this pair stay hidden until the affected feeds recover."
+    : notStarted
+      ? "Some live feeds haven't started. Trade plans can still use fresh polled prices."
       : "Every book is live. A book that starts resyncing hides the trade plan until it recovers.";
   return `<h2 id="feed-h">Feed status</h2>
     <div class="table-wrap"><table>

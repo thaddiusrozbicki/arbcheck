@@ -40,6 +40,7 @@ class LiveBook:
         self.sides = {side: {} for side in sides}
         self.state = DISCONNECTED
         self.updated_at = None
+        self.side_updated_at: dict[str, datetime] = {}
 
     def _check(self, side, price, size):
         if side not in self.sides:
@@ -67,11 +68,13 @@ class LiveBook:
         self.sides = fresh.sides
         self.state = LIVE
         self.updated_at = at
+        self.side_updated_at = dict.fromkeys(self.sides, at)
 
     def set_level(self, side, price, size, at: datetime):
         """Set the size at one price. Size 0 removes the level."""
         self._set(side, price, size)
         self.updated_at = at
+        self.side_updated_at[side] = at
 
     def add_to_level(self, side, price, delta, at: datetime):
         """Add delta contracts at one price. Going below zero means we missed an update."""
@@ -81,6 +84,7 @@ class LiveBook:
             raise ValueError(f"Level {side} {price} went negative ({size})")
         self._set(side, price, size)
         self.updated_at = at
+        self.side_updated_at[side] = at
 
     def best(self, side, *, highest):
         prices = self.sides[side]

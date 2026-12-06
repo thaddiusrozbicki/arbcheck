@@ -100,14 +100,11 @@ def replay_websocket(streams, pairs):
 
         books = []
         for current in feeds.values():
-            quote_times = {(row["market"], row["outcome"]): row["updated_at"]
-                           for row in current.status()}
             for book in current.order_books():
                 if identities.get((book.pair_id, book.exchange, book.outcome)) != book.market:
                     continue
-                quote_at = quote_times[book.market, book.outcome]
-                if quote_at:
-                    quoted = replace(book, fetched_at=quote_at)
+                if book.quote_at:
+                    quoted = replace(book, fetched_at=book.quote_at)
                     if is_fresh(quoted, at):
                         books.append(quoted)
         yield QuoteFrame(at, tuple(books))

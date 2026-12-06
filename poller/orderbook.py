@@ -17,8 +17,9 @@ class OrderBook:
     outcome: Literal["YES", "NO"]
     asks: tuple[AskLevel, ...]
     fetched_at: str                # last time we knew this book was current, UTC
-    source: str = "rest"           # "rest" (poller) or "websocket" (live feed)
-    updated_at: str | None = None  # last time the book itself changed, UTC (WebSocket only)
+    quote_at: str | None = None  # last update to the quoted side, UTC
+    source: str = "rest"
+    updated_at: str | None = None  # last time the book changed, UTC (WebSocket only)
 
 
 def _level(price, size, *, complement=False):
@@ -47,7 +48,8 @@ def normalize_kalshi(record):
         )
         books.append(OrderBook("kalshi", record["pair_id"], record["ticker"],
                                outcome, asks, record["fetched_at"],
-                               record.get("source", "rest"), record.get("updated_at")))
+                               quote_at=record.get("quote_times", {}).get(outcome),
+                               source=record.get("source", "rest"), updated_at=record.get("updated_at")))
     return books
 
 
@@ -58,5 +60,5 @@ def normalize_polymarket(record):
     book = record["book"]
     asks = _sorted(_level(level["price"], level["size"]) for level in book["asks"])
     return [OrderBook("polymarket", record["pair_id"], str(book["asset_id"]),
-                      outcome, asks, record["fetched_at"],
-                      record.get("source", "rest"), record.get("updated_at"))]
+                      outcome, asks, record["fetched_at"], quote_at=record.get("quote_at"),
+                      source=record.get("source", "rest"), updated_at=record.get("updated_at"))]

@@ -28,9 +28,16 @@
   <main>
     <div class="page-head">
       <h1>Market graph</h1>
-      <p>Bitcoin price at noon ET on December 1, 2026 · Polymarket</p>
+      <p id="graph-event-title">Polymarket</p>
     </div>
     <section class="panel" aria-label="Market connections">
+      <form id="graph-event-form">
+        <label for="graph-event">Polymarket event URL or slug</label>
+        <div class="graph-event-input">
+          <input id="graph-event" name="event" type="text" required>
+          <button type="submit">Load event</button>
+        </div>
+      </form>
       <p class="small muted">Select a market or connection to inspect it. Best asks refresh every five seconds.</p>
       <div class="market-graph" id="market-graph"></div>
       <p class="small muted" id="graph-status" role="status">Loading markets.</p>

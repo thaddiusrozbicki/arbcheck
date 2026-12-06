@@ -62,13 +62,14 @@ def poll_once(checker=None):
     return books
 
 
-def open_database():
+def open_database(*, recover_opportunities=True):
     """Open the website database. If it fails, the poller still runs and saves raw files."""
     try:
         con = db.connect()
-        stale = db.mark_open_as_stale(con)
-        if stale:
-            logger.info("Marked %d gaps from the last run as stale", stale)
+        if recover_opportunities:
+            stale = db.mark_open_as_stale(con)
+            if stale:
+                logger.info("Marked %d gaps from the last run as stale", stale)
         return con
     except Exception:
         logger.exception("Could not open the database; continuing without it")
@@ -88,7 +89,7 @@ def main(argv=None):
     )
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
     parser.add_argument("--no-opportunities", action="store_true",
-        help="skip the opportunity log and only save raw data",
+        help="save raw data and prices without tracking opportunities",
     )
     parser.add_argument("--no-db", action="store_true",
         help="don't write to the database (the website won't update)",
@@ -101,7 +102,7 @@ def main(argv=None):
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     checker = None if args.no_opportunities else LiveCycleChecker()
-    con = None if args.no_db else open_database()
+    con = None if args.no_db else open_database(recover_opportunities=checker is not None)
     try:
         while True:
             started = time.monotonic()

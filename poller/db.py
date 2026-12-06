@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS latest_books (
     fetched_at TEXT NOT NULL,   -- UTC, ISO format; last time the book was known to be current
     source     TEXT,            -- rest or websocket
     updated_at TEXT,            -- last time the book changed, UTC (WebSocket only)
+    quote_at   TEXT,            -- last update to the quoted side, UTC
     PRIMARY KEY (pair_id, exchange, outcome)
 );
 
@@ -73,24 +74,23 @@ def connect(path=None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=10000")
+    con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
     _add_missing_columns(con)
     return con
 
 
-# Columns added after the first release. CREATE TABLE IF NOT EXISTS won't add them to an old file.
-LATER_COLUMNS = {"latest_books": {"source": "TEXT", "updated_at": "TEXT"}}
-
-
 def _add_missing_columns(con: sqlite3.Connection) -> None:
-    for table, columns in LATER_COLUMNS.items():
-        have = {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
-        for name, kind in columns.items():
-            if name not in have:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
-    con.commit()
+    columns = {"quote_at", "source", "updated_at"}
+    existing = {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}
+    if columns <= existing:
+        return
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        existing = {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}
+        for name in sorted(columns - existing):
+            con.execute(f"ALTER TABLE latest_books ADD COLUMN {name} TEXT")
 
 
 def opportunity_id(entry: dict) -> str:
@@ -102,17 +102,18 @@ def save_books(con: sqlite3.Connection, books) -> None:
     rows = [
         (b.pair_id, b.exchange, b.outcome, b.market,
          json.dumps([[str(level.price), str(level.size)] for level in b.asks]),
-         b.fetched_at, b.source, b.updated_at)
+         b.fetched_at, b.quote_at, b.source, b.updated_at)
         for b in books
     ]
     con.executemany(
         """
-        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at, source, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at, quote_at, source, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (pair_id, exchange, outcome) DO UPDATE SET
             market = excluded.market,
             asks = excluded.asks,
             fetched_at = excluded.fetched_at,
+            quote_at = excluded.quote_at,
             source = excluded.source,
             updated_at = excluded.updated_at
         WHERE excluded.fetched_at >= latest_books.fetched_at

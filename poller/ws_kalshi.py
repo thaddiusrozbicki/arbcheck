@@ -171,6 +171,10 @@ class KalshiFeed(WebSocketFeed):
                 books += normalize_kalshi({"pair_id": self.tickers[ticker], "ticker": ticker,
                                            "fetched_at": self.last_heard.isoformat(),
                                            "source": "websocket", "updated_at": _iso(book.updated_at),
+                                           "quote_times": {
+                                               "YES": book.side_updated_at["no"].isoformat(),
+                                               "NO": book.side_updated_at["yes"].isoformat(),
+                                           },
                                            "book": {"yes_dollars": book.levels("yes"),
                                                     "no_dollars": book.levels("no")}})
         return books
