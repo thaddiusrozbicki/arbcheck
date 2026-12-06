@@ -118,3 +118,29 @@ def test_old_database_files_get_the_new_columns(tmp_path):
     row = con.execute("SELECT * FROM latest_books").fetchone()
     assert row["fetched_at"] == "2026-11-01T00:00:00+00:00" and row["source"] is None
     db.connect(path).close()   # running it again is fine
+
+
+def test_prices_are_saved_on_change_and_heartbeat(tmp_path):
+    con = db.connect(tmp_path / "a.db")
+    t = "2026-11-14T15:00:{:02d}+00:00"
+    assert db.save_prices(con, [book("YES", "0.41", t.format(0))]) == 1
+    assert db.save_prices(con, [book("YES", "0.41", t.format(5))]) == 0     # same price, heartbeat not due
+    assert db.save_prices(con, [book("YES", "0.42", t.format(10))]) == 1    # changed
+    assert db.save_prices(con, [book("YES", "0.42", "2026-11-14T15:01:10+00:00")]) == 1  # heartbeat
+    empty = OrderBook("kalshi", "fed", "MKT", "YES", (), "2026-11-14T15:01:20+00:00")
+    assert db.save_prices(con, [empty]) == 1
+    rows = con.execute("SELECT at, best_ask FROM price_points ORDER BY at").fetchall()
+    assert [r["best_ask"] for r in rows] == ["0.41", "0.42", "0.42", None]
+
+
+def test_backfilled_prices_slot_in_before_newer_live_ones(tmp_path):
+    con = db.connect(tmp_path / "a.db")
+    db.save_prices(con, [book("YES", "0.50", "2026-11-20T00:00:00+00:00")])
+    assert db.save_prices(con, [book("YES", "0.41", "2026-11-14T15:00:00+00:00")], {}) == 1
+    assert db.save_prices(con, [book("YES", "0.50", "2026-11-20T00:00:00+00:00")]) == 0
+
+
+def test_save_cycle_records_prices(tmp_path):
+    con = db.connect(tmp_path / "a.db")
+    db.save_cycle(con, [book("YES", "0.41", "2026-11-14T15:00:00+00:00")], [], [])
+    assert con.execute("SELECT COUNT(*) FROM price_points").fetchone()[0] == 1

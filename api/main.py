@@ -57,6 +57,24 @@ def pair(pair_id: str):
     return detail
 
 
+@app.get("/api/pairs/{pair_id}/opportunities")
+def pair_opportunities(pair_id: str, since: datetime | None = None):
+    with database() as con:
+        entries = service.pair_opportunities(con, pair_id, since)
+    if entries is None:
+        raise HTTPException(status_code=404, detail=f"No pair called {pair_id}")
+    return entries
+
+
+@app.get("/api/pairs/{pair_id}/prices")
+def pair_prices(pair_id: str, since: datetime | None = None):
+    with database() as con:
+        prices = service.pair_prices(con, pair_id, since)
+    if prices is None:
+        raise HTTPException(status_code=404, detail=f"No pair called {pair_id}")
+    return prices
+
+
 @app.get("/api/feeds")
 def feeds():
     """WebSocket feed state for every book: live, resyncing, or disconnected, and when each last changed."""
@@ -69,6 +87,12 @@ def opportunities(limit: int = 100):
     """The opportunity log, newest first, including gaps that are open right now."""
     with database() as con:
         return service.list_opportunities(con, limit)
+
+
+@app.get("/api/closest")
+def closest(limit: int = Query(default=10, ge=1, le=100)):
+    with database() as con:
+        return service.closest_gaps(con, limit=limit)
 
 
 @app.get("/api/graph")

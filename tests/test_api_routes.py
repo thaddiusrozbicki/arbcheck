@@ -35,7 +35,32 @@ def test_pairs_and_unknown_pair(client):
 
 def test_log_and_results(client):
     assert client.get("/api/opportunities").json() == []
+    closest = client.get("/api/closest").json()
+    assert closest["closest"] == [] and closest["compared"] == 0
+    assert client.get("/api/closest?limit=0").status_code == 422
     assert client.get("/api/results").json()["gaps_before_fees"] == 0
+
+
+def test_pair_opportunities_route(client):
+    entry = {
+        "pair_id": "fed", "direction": "kalshi YES + polymarket NO",
+        "opened_at": "2026-11-14T15:00:00+00:00", "last_seen_at": "2026-11-14T15:01:00+00:00",
+        "closed_at": "2026-11-14T15:01:00+00:00", "end_reason": "gap_closed", "result": "tradable",
+    }
+    with main.database() as con:
+        db.save_opportunities(con, [entry])
+        con.commit()
+
+    url = "/api/pairs/fed/opportunities"
+    assert client.get(url).json() == [entry]
+    assert client.get(url, params={"since": "2026-11-14T10:00:30-05:00"}).json() == [entry]
+    assert client.get(url, params={"since": "2026-11-14T15:02:00Z"}).json() == []
+    assert client.get(url, params={"since": "invalid"}).status_code == 422
+    assert client.get("/api/pairs/fed/prices").json()["points"] == []
+    assert client.get("/api/pairs/nope/prices").status_code == 404
+    missing = client.get("/api/pairs/nope/opportunities")
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "No pair called nope"}
 
 
 def test_feeds(client):
@@ -48,6 +73,9 @@ def test_website_is_served(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "app.js" in r.text
+    assert 'href="graph.html"' not in r.text
+    assert client.get("/graph.html").status_code == 404
+    assert 'id="timeline"' in client.get("/pair.html").text
 
 
 def test_treasury_benchmark_route_passes_through_holding_period(client, monkeypatch):

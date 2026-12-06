@@ -25,8 +25,8 @@ const RESULT = {
 
 // ---------- small helpers ----------
 
-async function getJSON(url) {
-  const res = await fetch(url, { cache: "no-store" });
+async function getJSON(url, signal) {
+  const res = await fetch(url, { cache: "no-store", signal });
   if (!res.ok) throw new Error(`${url} returned ${res.status}`);
   return res.json();
 }
@@ -382,6 +382,7 @@ async function renderPair() {
     main.innerHTML = '<p class="muted">Pick a pair from the <a href="index.html">Pairs page</a>.</p>';
     return;
   }
+  void refreshTimeline(id);
   let d;
   try {
     d = await getJSON(`/api/pairs/${encodeURIComponent(id)}`);
@@ -398,6 +399,7 @@ async function renderPair() {
   document.getElementById("plan").innerHTML = planHTML(d);
   document.getElementById("rule-check").innerHTML = ruleCheckHTML(d);
   document.getElementById("feed-panel").innerHTML = feedHTML(d);
+  setTimelineApproval(d.approval?.rules_approved === true);
   void renderTreasury(d);
   document.getElementById("books").innerHTML = d.books.length
     ? d.books.map((b) => bookHTML(b, d.trade_plan)).join('<div style="height:20px"></div>') +
@@ -409,6 +411,415 @@ async function renderPair() {
   document.getElementById("rules-links").innerHTML = links.join(" and ") || "No rule links saved.";
   document.getElementById("rules-notes").textContent = d.rule_notes || "No rule notes yet.";
   tickAges();
+}
+
+const TIMELINE_RANGES = { "24h": 86400000, "7d": 7 * 86400000, all: 0 };
+const TIMELINE_DIRECTIONS = ["kalshi YES + polymarket NO", "kalshi NO + polymarket YES"];
+const TIMELINE_END = {
+  open: "Open now",
+  gap_closed: "Gap closed",
+  stale: "Stale",
+  still_open: "Still open when the poller stopped",
+};
+const TIMELINE_RANGE_WORDS = { "24h": "the last 24 hours", "7d": "the last 7 days" };
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART = { height: 260, top: 14, right: 18, bottom: 28, left: 56 };
+let pairTimeline;
+
+function timelineEnd(entry, now) {
+  if (entry.end_reason === "open") return now;
+  const closed = entry.end_reason === "stale" ? entry.last_seen_at : entry.closed_at;
+  return Date.parse(closed || entry.last_seen_at || entry.opened_at);
+}
+
+function timelineDescription(entry, now) {
+  const end = timelineEnd(entry, now);
+  const seconds = Math.max(0, (end - Date.parse(entry.opened_at)) / 1000);
+  const duration = seconds < 60 ? `${seconds.toFixed(1)}s`
+    : seconds < 3600 ? `${(seconds / 60).toFixed(1)}m` : `${(seconds / 3600).toFixed(1)}h`;
+  const direction = entry.direction.replace("kalshi", "Kalshi").replace("polymarket", "Polymarket");
+  const endTime = `${etTime(new Date(end).toISOString())} ET`;
+  const closed = entry.end_reason === "open" ? "Open now"
+    : entry.closed_at && entry.end_reason !== "stale" ? `Closed ${endTime}` : `Last seen ${endTime}`;
+  return `${direction}. Opened ${etTime(entry.opened_at)} ET. ${closed}. Duration ${duration}. ` +
+    `Best net edge ${cents(entry.best_net_edge)}. Max size ${entry.max_size ?? "Unknown"}. ` +
+    `End reason: ${TIMELINE_END[entry.end_reason]}.`;
+}
+
+function latestGap(entries, now) {
+  return entries.reduce((best, e) => (!best || timelineEnd(e, now) > timelineEnd(best, now) ? e : best), null);
+}
+
+function startingRange(newest, now) {
+  if (!Number.isFinite(newest)) return "24h";
+  return ["24h", "7d"].find((range) => newest >= now - TIMELINE_RANGES[range]) ?? "all";
+}
+
+function timelineEmptyHTML(state) {
+  const now = Date.now();
+  const parts = [];
+  const last = state.lastGap;
+  parts.push(`No prices recorded in ${TIMELINE_RANGE_WORDS[state.range] ?? "this range"}. ` +
+    "Prices are saved while the poller runs.");
+  if (last) {
+    const seconds = Math.max(0, (timelineEnd(last, now) - Date.parse(last.opened_at)) / 1000);
+    parts.push(`The last logged gap opened ${etTime(last.opened_at, true, false)} ET and lasted ${secondsText(seconds)}.`);
+  }
+  if (state.approved === false) {
+    parts.push("Gaps are only logged for pairs an admin has approved, and this one isn't approved yet.");
+  }
+  return `<p class="muted">${parts.join(" ")}</p>`;
+}
+
+function timelineGapNote(state, entries) {
+  if (entries.length) {
+    return `${entries.length} logged gap${entries.length === 1 ? "" : "s"} in this range, marked under the chart. ` +
+      "Select one for details.";
+  }
+  const parts = [];
+  if (state.lastGap) {
+    const now = Date.now();
+    const seconds = Math.max(0, (timelineEnd(state.lastGap, now) - Date.parse(state.lastGap.opened_at)) / 1000);
+    parts.push(`No logged gaps in ${TIMELINE_RANGE_WORDS[state.range] ?? "this range"}. ` +
+      `The last one opened ${etTime(state.lastGap.opened_at, true, false)} ET and lasted ${secondsText(seconds)}.`);
+  } else {
+    parts.push("No gaps logged for this pair yet.");
+  }
+  if (state.approved === false) {
+    parts.push("Gaps are only logged for pairs an admin has approved, and this one isn't approved yet.");
+  } else if (!state.lastGap && state.approved) {
+    parts.push("Real arbitrage is rare, so this can take a while.");
+  }
+  return parts.join(" ");
+}
+
+function setTimelineApproval(approved) {
+  if (!pairTimeline || pairTimeline.approved === approved) return;
+  pairTimeline.approved = approved;
+  if (pairTimeline.data) drawTimeline(pairTimeline, pairTimeline.data);
+}
+
+function svgEl(name, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+}
+
+// Gridlines every 1, 2, 5 or 10 cents, whichever gives about five of them.
+function costTicks(lo, hi) {
+  const step = [0.01, 0.02, 0.05, 0.1].find((s) => (hi - lo) / s <= 6) ?? 0.2;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  return ticks;
+}
+
+// Milliseconds Eastern time is ahead of UTC at this moment (negative), so ticks land on round ET hours and days.
+function easternOffset(ms) {
+  const d = new Date(ms);
+  const asUTC = (zone) => Date.parse(d.toLocaleString("en-US", { timeZone: zone }));
+  return asUTC("America/New_York") - asUTC("UTC");
+}
+
+// Round ET hours or midnights, spaced so at most `count` fit.
+function timeTicks(start, end, count) {
+  const hour = 3600000;
+  const step = [1, 2, 3, 4, 6, 12, 24, 48, 72, 168, 336, 720].map((h) => h * hour)
+    .find((s) => (end - start) / s <= count) ?? 720 * hour;
+  const offset = easternOffset(start);
+  const ticks = [];
+  for (let t = Math.ceil((start + offset) / step) * step - offset; t <= end; t += step) {
+    ticks.push(t + offset - easternOffset(t));  // stay on the round ET time across a clock change
+  }
+  return ticks;
+}
+
+function timeLabel(ms, span) {
+  const opts = { timeZone: "America/New_York" };
+  if (span <= 2 * 86400000) Object.assign(opts, { hour: "numeric" });
+  else Object.assign(opts, { month: "short", day: "numeric" });
+  return new Date(ms).toLocaleString("en-US", opts);
+}
+
+function legHTML(direction, c) {
+  const [first, second] = direction.split(" + ").map((side) => side.split(" "));
+  const name = (ex) => (ex === "kalshi" ? "Kalshi" : "Polymarket");
+  return `${name(first[0])} ${first[1]} ${cents(c.kalshi, 1)} + ${name(second[0])} ${second[1]} ${cents(c.polymarket, 1)}`;
+}
+
+function drawTimeline(state, data) {
+  state.data = data;
+  const { prices, entries } = data;
+  const focused = document.activeElement?.dataset.gap;
+  state.bars = [];
+  state.detail.textContent = "";
+  const now = Date.now();
+  const points = (prices?.points ?? []).map((p) => ({ t: Date.parse(p.t), costs: p.costs }));
+  const valid = points.flatMap((p) => p.costs.filter(Boolean).map((c) => c.cost));
+  state.note.textContent = timelineGapNote(state, entries);
+  if (!valid.length && !entries.length) {
+    state.chart.innerHTML = timelineEmptyHTML(state);
+    state.note.textContent = "";
+    return;
+  }
+
+  const width = Math.max(320, state.chart.clientWidth || 640);
+  const { height, top, right, bottom, left } = CHART;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const span = TIMELINE_RANGES[state.range];
+  const firstGap = entries.length ? Math.min(...entries.map((e) => Date.parse(e.opened_at))) : Infinity;
+  const start = span ? now - span : Math.min(prices?.start ? Date.parse(prices.start) : now - 3600000, firstGap);
+  const end = now;
+  const lo = Math.min(...valid, 0.99) - 0.005;
+  const hi = Math.max(...valid, 1.01) + 0.005;
+  const x = (t) => left + plotW * Math.max(0, Math.min(1, (t - start) / (end - start)));
+  const y = (v) => top + plotH * (1 - (v - lo) / (hi - lo));
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, class: "price-chart", role: "img",
+    "aria-label": "What YES plus NO cost in each direction over time, against the $1.00 payout. " +
+      "Where a line dips below $1.00, buying both sides costs less than the payout before fees." });
+  const clipId = `below-dollar-${Math.random().toString(36).slice(2)}`;
+  const clip = svgEl("clipPath", { id: clipId });
+  clip.append(svgEl("rect", { x: left, y: y(1), width: plotW, height: Math.max(0, top + plotH - y(1)) }));
+  const defs = svgEl("defs");
+  defs.append(clip);
+  svg.append(defs);
+
+  for (const v of costTicks(lo, hi)) {
+    if (Math.abs(v - 1) < 1e-9) continue;
+    svg.append(svgEl("line", { x1: left, x2: left + plotW, y1: y(v), y2: y(v), class: "grid" }));
+    const label = svgEl("text", { x: left - 8, y: y(v) + 4, class: "axis-label", "text-anchor": "end" });
+    label.textContent = `$${v.toFixed(2)}`;
+    svg.append(label);
+  }
+  for (const t of timeTicks(start, end, width < 560 ? 3 : 6)) {
+    if (x(t) < left + 20 || x(t) > left + plotW - 20) continue;
+    svg.append(svgEl("line", { x1: x(t), x2: x(t), y1: top + plotH, y2: top + plotH + 4, class: "grid" }));
+    const label = svgEl("text", { x: x(t), y: height - 8, class: "axis-label", "text-anchor": "middle" });
+    label.textContent = timeLabel(t, end - start);
+    svg.append(label);
+  }
+
+   const bands = {};
+  for (const e of entries) {
+    const x0 = x(Date.parse(e.opened_at));
+    (bands[RESULT[e.result]?.[0] ?? ""] ??= []).push([x0, Math.max(x0 + 3, x(timelineEnd(e, now)))]);
+  }
+  for (const [cls, spans] of Object.entries(bands)) {
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [a, b] of spans) {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+      else merged.push([a, b]);
+    }
+    for (const [a, b] of merged) {
+      svg.append(svgEl("rect", { x: a, y: top, width: b - a, height: plotH, class: `gap-band ${cls}` }));
+    }
+  }
+
+    TIMELINE_DIRECTIONS.forEach((direction, i) => {
+    const index = (prices?.directions ?? TIMELINE_DIRECTIONS).indexOf(direction);
+    const runs = [];
+    let run = [];
+    for (const p of points) {
+      const c = p.costs[index];
+      if (c) run.push([x(p.t), y(c.cost)]);
+      else if (run.length) { runs.push(run); run = []; }
+    }
+    if (run.length) runs.push(run);
+    for (const r of runs) {
+      const line = r.map(([px, py], j) => `${j ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
+      const first = r[0][0], last = r[r.length - 1][0];
+      svg.append(svgEl("path", { d: `${line}L${last.toFixed(1)},${y(1).toFixed(1)}L${first.toFixed(1)},${y(1).toFixed(1)}Z`,
+        class: "below-dollar", "clip-path": `url(#${clipId})` }));
+      svg.append(svgEl("path", { d: r.length > 1 ? line : `${line}h1`, class: `price-line dir-${i}` }));
+    }
+  });
+
+  // The $1.00 payout line goes on top so the dips read against it
+  svg.append(svgEl("line", { x1: left, x2: left + plotW, y1: y(1), y2: y(1), class: "dollar-line" }));
+  const dollar = svgEl("text", { x: left - 8, y: y(1) + 4, class: "axis-label dollar-label", "text-anchor": "end" });
+  dollar.textContent = "$1.00";
+  svg.append(dollar);
+
+  // Hover: a crosshair and the lowest costs in that slice
+  const cross = svgEl("line", { y1: top, y2: top + plotH, class: "crosshair", visibility: "hidden" });
+  const dots = TIMELINE_DIRECTIONS.map((_, i) => svgEl("circle", { r: 4, class: `hover-dot dir-${i}`, visibility: "hidden" }));
+  svg.append(cross, ...dots);
+  const hit = svgEl("rect", { x: left, y: top, width: plotW, height: plotH, class: "hit" });
+  svg.append(hit);
+
+  const wrap = document.createElement("div");
+  wrap.className = "price-chart-wrap";
+  const tip = document.createElement("div");
+  tip.className = "chart-tip";
+  tip.hidden = true;
+  wrap.append(svg, tip);
+
+  const hide = () => {
+    tip.hidden = true;
+    cross.setAttribute("visibility", "hidden");
+    dots.forEach((d) => d.setAttribute("visibility", "hidden"));
+  };
+  hit.addEventListener("pointermove", (event) => {
+    if (!points.length) return;
+    const box = svg.getBoundingClientRect();
+    const px = ((event.clientX - box.left) / box.width) * width;
+    const t = start + ((px - left) / plotW) * (end - start);
+    const p = points.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    const cx = x(p.t);
+    cross.setAttribute("x1", cx);
+    cross.setAttribute("x2", cx);
+    cross.setAttribute("visibility", "visible");
+    const rows = TIMELINE_DIRECTIONS.map((direction, i) => {
+      const c = p.costs[(prices?.directions ?? TIMELINE_DIRECTIONS).indexOf(direction)];
+      if (c) {
+        dots[i].setAttribute("cx", cx);
+        dots[i].setAttribute("cy", y(c.cost));
+        dots[i].setAttribute("visibility", "visible");
+      } else {
+        dots[i].setAttribute("visibility", "hidden");
+      }
+      const gap = c && c.cost < 1 ? ` <span class="tip-gap">${cents(1 - c.cost)} under $1.00</span>` : "";
+      return `<div class="tip-row"><span class="swatch dir-${i}"></span><b>${c ? money(c.cost) : "No price"}</b>${gap}` +
+        `${c ? `<br><span class="muted">${legHTML(direction, c)}</span>` : ""}</div>`;
+    });
+    const slice = prices?.bucket_seconds ? `Lowest in this ${secondsText(prices.bucket_seconds)} slice` : "";
+    tip.innerHTML = `<div class="tip-time">${etTime(new Date(p.t).toISOString(), true, false)} ET</div>${rows.join("")}` +
+      (slice ? `<div class="small muted">${slice}</div>` : "");
+    tip.hidden = false;
+    const tipX = (cx / width) * box.width;
+    tip.style.left = `${Math.min(Math.max(8, tipX + 14), box.width - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${top}px`;
+  });
+  hit.addEventListener("pointerleave", hide);
+
+  // Logged gaps as buttons under the plot, so each one can be hovered, clicked, or tabbed to
+  const track = document.createElement("div");
+  track.className = "timeline-track";
+  track.style.marginInline = `${(left / width) * 100}% ${(right / width) * 100}%`;
+  for (const e of entries) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `timeline-bar ${RESULT[e.result]?.[0] ?? ""}`;
+    button.dataset.gap = `${e.direction}|${e.opened_at}`;
+    button.setAttribute("aria-label", timelineDescription(e, now));
+    const x0 = (x(Date.parse(e.opened_at)) - left) / plotW;
+    const x1 = (x(timelineEnd(e, now)) - left) / plotW;
+    button.style.setProperty("--start", `${(x0 * 100).toFixed(2)}%`);
+    button.style.setProperty("--length", `${(Math.max(0, x1 - x0) * 100).toFixed(2)}%`);
+    track.append(button);
+    state.bars.push({ button, entry: e });
+  }
+  state.chart.replaceChildren(wrap, track);
+  state.bars.find(({ button }) => button.dataset.gap === focused)?.button.focus({ preventScroll: true });
+}
+
+// Runs every second: keeps the details of the selected gap current while it's still open.
+function tickTimeline() {
+  if (!pairTimeline?.bars.length) return;
+  const { bars, detail, hovered } = pairTimeline;
+  const active = bars.find(({ button }) => button === (hovered?.isConnected ? hovered : document.activeElement));
+  detail.textContent = active ? timelineDescription(active.entry, Date.now()) : "";
+}
+
+async function refreshTimeline(id) {
+  if (!pairTimeline) {
+    const panel = document.getElementById("timeline");
+    if (!panel) return;
+    const chart = document.getElementById("timeline-chart");
+    pairTimeline = { chart, detail: document.getElementById("timeline-detail"),
+      note: document.getElementById("timeline-note"), range: "24h", bars: [], request: 0 };
+    panel.querySelectorAll("[data-range]").forEach((button, _, buttons) => {
+      button.addEventListener("click", () => {
+        if (pairTimeline.range === button.dataset.range) return;
+        pairTimeline.userPickedRange = true;
+        pairTimeline.range = button.dataset.range;
+        buttons.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+        pairTimeline.bars = [];
+        pairTimeline.signature = null;
+        pairTimeline.data = null;
+        pairTimeline.detail.textContent = "";
+        chart.innerHTML = '<p class="muted">Loading.</p>';
+        void refreshTimeline(id);
+      });
+    });
+    chart.addEventListener("pointerover", (event) => {
+      pairTimeline.hovered = event.target.closest(".timeline-bar");
+      tickTimeline();
+    });
+    chart.addEventListener("pointerleave", () => {
+      pairTimeline.hovered = null;
+      tickTimeline();
+    });
+    chart.addEventListener("focusin", tickTimeline);
+    chart.addEventListener("click", (event) => event.target.closest(".timeline-bar")?.focus());
+    chart.addEventListener("focusout", () => queueMicrotask(tickTimeline));
+    const linked = new URLSearchParams(location.search).get("range");
+    if (linked in TIMELINE_RANGES) {
+      pairTimeline.range = linked;
+      pairTimeline.userPickedRange = true;
+      panel.querySelectorAll("[data-range]").forEach((button) =>
+        button.setAttribute("aria-pressed", String(button.dataset.range === linked)));
+    }
+    let lastWidth = chart.clientWidth;
+    window.addEventListener("resize", () => {
+      if (chart.clientWidth !== lastWidth && pairTimeline.data) {
+        lastWidth = chart.clientWidth;
+        drawTimeline(pairTimeline, pairTimeline.data);
+      }
+    });
+  }
+  const state = pairTimeline;
+  const base = `/api/pairs/${encodeURIComponent(id)}`;
+  if (!state.rangeChosen) {
+    state.rangeChosen = true;
+    try {
+      const [gaps, prices] = await Promise.all([
+        getJSON(`${base}/opportunities`, AbortSignal.timeout(10000)),
+        getJSON(`${base}/prices`, AbortSignal.timeout(10000)),
+      ]);
+      const now = Date.now();
+      state.lastGap = latestGap(gaps, now);
+      const newest = Math.max(state.lastGap ? timelineEnd(state.lastGap, now) : -Infinity,
+        prices.last_at ? Date.parse(prices.last_at) : -Infinity);
+      if (!state.userPickedRange) {
+        state.range = startingRange(newest, now);
+        document.querySelectorAll("#timeline [data-range]").forEach((button) =>
+          button.setAttribute("aria-pressed", String(button.dataset.range === state.range)));
+      }
+    } catch {
+      // Fall back to the default range; the normal fetch below reports any error.
+    }
+  }
+  if (state.pendingRange === state.range) return;
+  state.pendingRange = state.range;
+  const request = ++state.request;
+  const span = TIMELINE_RANGES[state.range];
+  const since = span ? `?since=${encodeURIComponent(new Date(Date.now() - span).toISOString())}` : "";
+  try {
+    const [entries, prices] = await Promise.all([
+      getJSON(`${base}/opportunities${since}`, AbortSignal.timeout(10000)),
+      getJSON(`${base}/prices${since}`, AbortSignal.timeout(10000)),
+    ]);
+    if (request !== state.request) return;
+    const newest = latestGap(entries, Date.now());
+    if (newest && (!state.lastGap || timelineEnd(newest, Date.now()) >= timelineEnd(state.lastGap, Date.now()))) {
+      state.lastGap = newest;
+    }
+      const signature = JSON.stringify([state.range, entries, prices.last_at, state.approved]);
+    if (state.signature === signature) return;
+    drawTimeline(state, { entries, prices });
+    state.signature = signature;
+  } catch {
+    if (request === state.request && !state.data) {
+      state.signature = null;
+      state.chart.innerHTML = '<p class="muted">Couldn’t load the price history.</p>';
+    }
+  } finally {
+    if (request === state.request) state.pendingRange = null;
+  }
 }
 
 // ---------- Opportunities page ----------
@@ -428,7 +839,59 @@ function directionHTML(direction) {
   return `${first}<br>${second}`;
 }
 
+async function renderClosest() {
+  const body = document.getElementById("closest-body");
+  const lead = document.getElementById("closest-lead");
+  let c;
+  try {
+    c = await getJSON("/api/closest?limit=10");
+  } catch (err) {
+    body.innerHTML = '<tr><td colspan="7" class="muted">Can\'t load live prices from the API.</td></tr>';
+    lead.textContent = "";
+    return;
+  }
+  const rows = c.closest;
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="7" class="muted">No pair has fresh prices from both exchanges right now.</td></tr>';
+    lead.textContent = "Nothing to compare yet. Is the poller running?";
+  } else {
+    body.innerHTML = rows.map((r) => {
+      const reviewed = r.net_edge != null;
+      return `
+      <tr>
+        <td class="pair-name"><a href="pair.html?id=${encodeURIComponent(r.id)}">${esc(r.name)}</a></td>
+        <td class="nowrap">${directionHTML(r.direction)}</td>
+        <td class="num">${money(r.cost)}</td>
+        <td class="num${reviewed ? "" : " muted"}">${reviewed ? cents(r.fee) : "Not reviewed"}</td>
+        ${reviewed ? signedCents(r.net_edge) : signedCents(r.gross_edge, "Before fees")}
+        <td class="num">${!reviewed ? '<span class="muted">Unknown</span>'
+          : r.short_by === 0 ? '<span class="pos">Clears it</span>' : cents(r.short_by)}</td>
+        <td>${statusHTML(r.status)}</td>
+      </tr>`;
+    }).join("");
+    const top = rows.find((r) => r.net_edge != null);
+    if (c.clearing_minimum) {
+      lead.textContent = `${c.clearing_minimum} of ${c.with_fees} pairs with reviewed fees clear the 1¢ minimum right now.`;
+    } else if (top) {
+      lead.textContent = `Nothing clears the 1¢ minimum after fees right now. The closest is ${top.name}, ` +
+        `${cents(top.short_by)} short. That's normal: these markets are usually priced within fees of each other.`;
+    } else {
+      const best = rows[0];
+      lead.textContent = `No pair has reviewed fees yet, so these are ranked by the gap before fees. ` +
+        `${best.name} is closest, with YES plus NO at ${money(best.cost)}. Approve pairs on the Admin page to see edges after fees.`;
+    }
+  }
+  const s = c.skipped;
+  const left = [];
+  if (s.stale) left.push(`${s.stale} with a stale price or feed`);
+  if (s.no_data) left.push(`${s.no_data} waiting for data`);
+  document.getElementById("closest-note").textContent =
+    `Best direction per pair, at the best prices for one contract. Pairs without reviewed fees are listed last. ` +
+    (left.length ? `Left out: ${left.join(", ")}.` : "");
+}
+
 async function renderOpportunities() {
+  renderClosest();
   const body = document.getElementById("opps-body");
   let entries;
   try {
@@ -524,6 +987,7 @@ document.addEventListener("DOMContentLoaded", () => {
   updateFeed();
   setInterval(updateFeed, 5000);
   setInterval(tickAges, 1000);
+  if (document.body.dataset.page === "pair") setInterval(tickTimeline, 1000);
   const page = PAGES[document.body.dataset.page];
   if (page) {
     const [render, every] = page;

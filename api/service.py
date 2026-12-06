@@ -13,10 +13,12 @@ import sqlite3
 import statistics
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from pairs import load_pairs
+from poller import db
 from poller import opportunities as opp
 from poller.fees import reviewed_pair_fees
 from poller.orderbook import AskLevel, OrderBook
@@ -359,6 +361,53 @@ def list_pairs(con: sqlite3.Connection, pairs=None, now: datetime | None = None)
     return out
 
 
+UNUSABLE_STATUSES = {"no_data", "stale", "resyncing", "feed_disconnected"}
+
+
+def closest_gaps(con: sqlite3.Connection, pairs=None, now: datetime | None = None, limit: int = 10) -> dict:
+    now = now or utcnow()
+    pairs = load_pairs() if pairs is None else pairs
+    books = load_books(con)
+    feed = load_feed_status(con, now)
+    rows = []
+    skipped = {"no_data": 0, "stale": 0}
+    for pair in pairs:
+        fee_model = pair_fee_model(pair)
+        candidates, seen = [], set()
+        for first, second in directions_for(pair["id"], books):
+            result = evaluate_direction(first, second, now, pair.get("rules_verified") is True, fee_model=fee_model)
+            result = apply_feed_gate(result, first, second, feed)
+            if result["stale"] and result["status"] == "not_verified":
+                result["status"] = "stale" 
+            seen.add(result["status"])
+            if result["status"] in UNUSABLE_STATUSES:
+                continue
+            p1, p2 = first.asks[0].price, second.asks[0].price
+            net = fee = None
+            if fee_model is not None:
+                fee = fee_model(first.exchange, p1, ONE) + fee_model(second.exchange, p2, ONE)
+                net = ONE - p1 - p2 - fee
+            candidates.append((net if net is not None else ONE - p1 - p2, fee, net, result))
+        if not candidates:
+            skipped["no_data" if not seen or seen == {"no_data"} else "stale"] += 1
+            continue
+        _, fee, net, result = max(candidates, key=lambda c: c[0])
+        rows.append({**pair_meta(pair), **result,
+                     "fee": None if fee is None else _f(fee),
+                     "net_edge": None if net is None else _f(net),
+                     "short_by": None if net is None else _f(max(Decimal("0"), opp.MIN_EDGE - net))})
+    rows.sort(key=lambda r: (r["net_edge"] is None, -(r["net_edge"] if r["net_edge"] is not None else r["gross_edge"])))
+    return {
+        "now": now.isoformat(),
+        "min_edge": _f(opp.MIN_EDGE),
+        "compared": len(rows),
+        "with_fees": sum(1 for r in rows if r["net_edge"] is not None),
+        "clearing_minimum": sum(1 for r in rows if r["short_by"] == 0),
+        "skipped": skipped,
+        "closest": rows[:max(1, limit)],
+    }
+
+
 def days_until(resolution_date: str | None, now: datetime) -> int | None:
     if not resolution_date:
         return None
@@ -469,6 +518,36 @@ def effective_entry(entry: dict, now: datetime) -> dict:
     return entry
 
 
+def pair_opportunities(con: sqlite3.Connection, pair_id: str, since: datetime | None = None,
+                       pairs=None, now: datetime | None = None) -> list[dict] | None:
+    pairs = load_pairs(active_only=False) if pairs is None else pairs
+    if not any(pair["id"] == pair_id for pair in pairs):
+        return None
+    now = now or utcnow()
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    rows = con.execute(
+        "SELECT data FROM opportunities WHERE pair_id = ? ORDER BY julianday(opened_at) DESC, opened_at DESC, id DESC",
+        (pair_id,),
+    )
+
+    def overlapping_entries():
+        for row in rows:
+            entry = effective_entry(json.loads(row["data"]), now)
+            end = entry.get("last_seen_at") if entry["end_reason"] == "stale" else entry.get("closed_at")
+            if entry["end_reason"] == "open":
+                overlaps = since is None or now >= since
+            else:
+                end = end or entry.get("last_seen_at") or entry["opened_at"]
+                overlaps = since is None or opp.parse_time(end) >= since
+            if overlaps:
+                yield entry
+
+    entries = list(islice(overlapping_entries(), 1000))
+    entries.reverse()
+    return entries
+
+
 def list_opportunities(con: sqlite3.Connection, limit: int = 100, pairs=None,
                        now: datetime | None = None) -> list[dict]:
     now = now or utcnow()
@@ -481,6 +560,79 @@ def list_opportunities(con: sqlite3.Connection, limit: int = 100, pairs=None,
         entry = effective_entry(json.loads(row["data"]), now)
         entry["name"] = names.get(entry["pair_id"], entry["pair_id"])
         out.append(entry)
+    return out
+
+
+PRICE_BUCKETS = 480
+PRICE_GAP_SECONDS = 2 * db.PRICE_HEARTBEAT_SECONDS
+
+
+def _direction_name(first_key, second_key) -> str:
+    return f"{first_key[0]} {first_key[1]} + {second_key[0]} {second_key[1]}"
+
+
+def pair_prices(con: sqlite3.Connection, pair_id: str, since: datetime | None = None, pairs=None,
+                now: datetime | None = None, buckets: int = PRICE_BUCKETS) -> dict | None:
+    pairs = load_pairs(active_only=False) if pairs is None else pairs
+    if not any(pair["id"] == pair_id for pair in pairs):
+        return None
+    now = now or utcnow()
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    bounds = con.execute("SELECT MIN(at), MAX(at) FROM price_points WHERE pair_id = ?", (pair_id,)).fetchone()
+    first_at, last_at = bounds[0], bounds[1]
+    directions = [_direction_name(a, b) for a, b in opp.DIRECTIONS]
+    out = {"pair_id": pair_id, "directions": directions, "first_at": first_at, "last_at": last_at,
+           "start": None, "end": now.isoformat(), "bucket_seconds": None, "points": []}
+    if first_at is None:
+        return out
+    start = since or opp.parse_time(first_at)
+    if start >= now:
+        return out
+
+    state: dict[tuple[str, str], tuple[datetime, Decimal | None]] = {}
+    for exchange, outcome in {key for pair_keys in opp.DIRECTIONS for key in pair_keys}:
+        row = con.execute(
+            "SELECT at, best_ask FROM price_points WHERE pair_id = ? AND exchange = ? AND outcome = ? AND at < ? "
+            "ORDER BY at DESC LIMIT 1", (pair_id, exchange, outcome, start.isoformat())).fetchone()
+        if row:
+            state[(exchange, outcome)] = (opp.parse_time(row["at"]),
+                                          Decimal(row["best_ask"]) if row["best_ask"] is not None else None)
+    events = con.execute(
+        "SELECT exchange, outcome, at, best_ask FROM price_points WHERE pair_id = ? AND at >= ? AND at <= ? ORDER BY at",
+        (pair_id, start.isoformat(), now.isoformat()))
+
+    def cost_at(moment: datetime, first_key, second_key):
+        legs = []
+        for key in (first_key, second_key):
+            seen = state.get(key)
+            if seen is None or seen[1] is None or (moment - seen[0]).total_seconds() > PRICE_GAP_SECONDS:
+                return None
+            legs.append(seen[1])
+        return legs[0] + legs[1], legs[0], legs[1]
+
+    def lower(best, candidate):
+        return candidate if candidate is not None and (best is None or candidate[0] < best[0]) else best
+
+    span = (now - start) / max(1, buckets)
+    pending = next(events, None)
+    points = []
+    for i in range(max(1, buckets)):
+        t0, t1 = start + span * i, start + span * (i + 1)
+        lows = [cost_at(t0, a, b) for a, b in opp.DIRECTIONS]
+        while pending is not None and opp.parse_time(pending["at"]) < t1:
+            moment = opp.parse_time(pending["at"])
+            price = Decimal(pending["best_ask"]) if pending["best_ask"] is not None else None
+            state[(pending["exchange"], pending["outcome"])] = (moment, price)
+            lows = [lower(low, cost_at(moment, a, b)) for low, (a, b) in zip(lows, opp.DIRECTIONS)]
+            pending = next(events, None)
+        points.append({
+            "t": (t0 + span / 2).isoformat(),
+            "costs": [None if low is None else
+                      {"cost": _f(low[0], 4), "kalshi": _f(low[1], 4), "polymarket": _f(low[2], 4)}
+                      for low in lows],
+        })
+    out.update(start=start.isoformat(), bucket_seconds=round(span.total_seconds(), 1), points=points)
     return out
 
 

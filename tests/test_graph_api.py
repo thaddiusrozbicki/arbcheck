@@ -68,8 +68,6 @@ def test_graph_exposes_direction_official_rules_and_market_specific_asks(market_
     assert source["quotes"]["NO"]["ask"] == .12
     assert target["quotes"]["YES"]["ask"] == .98
     assert target["quotes"]["NO"] is None
-    assert 'id="market-graph"' in client.get("/graph.html").text
-    assert 'href="graph.html"' in client.get("/").text
 
 
 def test_changed_settlement_rules_hide_the_edge(market_api):

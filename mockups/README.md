@@ -26,7 +26,7 @@ Then open port 8000. To load gaps from data saved before the database existed, r
 | Page | File | Data from | Refreshes |
 |---|---|---|---|
 | Pairs | `index.html` | `/api/pairs` | every 5 seconds |
-| Pair detail | `pair.html?id=PAIR_ID` | `/api/pairs/PAIR_ID` | every 5 seconds |
+| Pair detail | `pair.html?id=PAIR_ID` | `/api/pairs/PAIR_ID`, `/api/pairs/PAIR_ID/opportunities` | every 5 seconds |
 | Opportunities | `opportunities.html` | `/api/opportunities` | every 10 seconds |
 | Results | `results.html` | `/api/results` | every 15 seconds |
 | Admin | `admin.html` | not connected yet | |
@@ -47,6 +47,7 @@ These match the opportunity logger, because the API uses the same code.
 
 ## Pair page extras
 
+- **Opportunity timeline** shows recorded gaps in one lane per direction, colored by result. Choose 24h (the default), 7d, or All, and hover or focus a bar for its times, duration, best net edge, max size, and end reason. Open gaps extend to now and stale gaps stop at their last observation. The API returns up to 1,000 of the newest gaps overlapping the range.
 - **Rule check** shows the admin approval, the newest AI review from `data/derived/rule_reviews.jsonl` (verdict, confidence, summary, each difference with quotes from both exchanges, open questions), and a warning if the pair changed after its review. Set `ARBCHECK_RULE_REVIEWS` to read reviews from somewhere else.
 - **Feed status** shows each WebSocket book as live, resyncing, or disconnected, and when it was last heard from.
 - **Trade plans** show both simple and compounded annualized returns.

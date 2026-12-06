@@ -38,6 +38,31 @@ def fresh_db(tmp_path, books):
     return con
 
 
+def test_pair_opportunities_filters_and_orders_overlapping_gaps(tmp_path):
+    con = fresh_db(tmp_path, [])
+    since = NOW - timedelta(hours=24)
+
+    def gap(opened, last_seen, *, pair_id="fed", end_reason="gap_closed"):
+        return {
+            "pair_id": pair_id, "direction": "kalshi YES + polymarket NO",
+            "opened_at": opened.isoformat(), "last_seen_at": last_seen.isoformat(),
+            "closed_at": last_seen.isoformat() if end_reason == "gap_closed" else None,
+            "end_reason": end_reason, "result": "tradable", "best_net_edge": "0.03",
+        }
+
+    old = gap(since - timedelta(hours=2), since - timedelta(hours=1))
+    overlap = gap(since - timedelta(minutes=5), since + timedelta(minutes=5))
+    quiet = gap(NOW - timedelta(hours=1), NOW - timedelta(minutes=30), end_reason="open")
+    live = gap(NOW - timedelta(seconds=5), NOW, end_reason="open")
+    other = gap(NOW - timedelta(minutes=10), NOW, pair_id="other")
+    db.save_opportunities(con, [live, old, other, quiet, overlap])
+
+    timeline = service.pair_opportunities(con, "fed", since, pairs=[PAIR], now=NOW)
+    assert timeline == [overlap, {**quiet, "end_reason": "stale"}, live]
+    assert service.pair_opportunities(con, "fed", pairs=[PAIR], now=NOW) == [old, *timeline]
+    assert service.pair_opportunities(con, "missing", pairs=[PAIR], now=NOW) is None
+
+
 def test_fresh_gap_gets_a_trade_plan(tmp_path):
     books = books_at(NOW - timedelta(seconds=1))
     books[1] = replace(books[1], fetched_at=(NOW - timedelta(seconds=2)).isoformat())
@@ -197,3 +222,81 @@ def test_trade_plan_reports_quote_time_separately_from_feed_freshness(tmp_path):
     plan = service.pair_detail(con, "fed", pairs=[PAIR], now=NOW)["trade_plan"]
     assert plan["legs"][0]["quote_at"] == quote_at
     assert plan["legs"][0]["price_age_seconds"] == 20
+
+
+def test_closest_gaps_ranks_pairs_even_when_nothing_is_tradable(tmp_path):
+    near = {**PAIR, "id": "near", "name": "Near miss"}
+    far = {**PAIR, "id": "far", "name": "Far off"}
+    stale = {**PAIR, "id": "old", "name": "Old prices"}
+    unreviewed = {**PAIR, "id": "raw", "name": "No fees", "fee_config": None}
+    missing = {**PAIR, "id": "gone", "name": "No books"}
+
+    def books(pair_id, at, yes, no):
+        return [OrderBook(ex, pair_id, f"{ex}-{out}", out, (AskLevel(D(price), D("100")),), at.isoformat())
+                for ex, out, price in (("kalshi", "YES", yes), ("polymarket", "NO", no),
+                                       ("kalshi", "NO", no), ("polymarket", "YES", yes))]
+
+    con = fresh_db(tmp_path, books("near", NOW, "0.49", "0.505") + books("far", NOW, "0.55", "0.53")
+                   + books("old", NOW - timedelta(seconds=30), "0.40", "0.40")
+                   + books("raw", NOW, "0.40", "0.40"))
+
+    c = service.closest_gaps(con, pairs=[far, stale, unreviewed, near, missing], now=NOW)
+    assert [r["id"] for r in c["closest"]] == ["near", "far", "raw"]
+    near_row, far_row, raw_row = c["closest"]
+    assert near_row["cost"] == 0.995 and near_row["gross_edge"] == 0.005
+    assert near_row["net_edge"] == round(0.005 - near_row["fee"], 6)
+    assert near_row["short_by"] == round(0.01 - near_row["net_edge"], 6) > 0
+    # Fees are still counted when YES plus NO is already over $1.00
+    assert far_row["fee"] > 0 and far_row["net_edge"] == round(-0.08 - far_row["fee"], 6)
+    assert far_row["status"] == "no_gap"
+    # Without reviewed fees there's only the gap before fees, and it ranks after every pair with fees
+    assert raw_row["gross_edge"] == 0.2 and raw_row["status"] == "not_verified"
+    assert raw_row["fee"] is None and raw_row["net_edge"] is None and raw_row["short_by"] is None
+    assert c["clearing_minimum"] == 0 and c["compared"] == 3 and c["with_fees"] == 2
+    assert c["skipped"] == {"no_data": 1, "stale": 1}
+
+
+def test_closest_gaps_counts_stale_prices_on_pairs_without_fees(tmp_path):
+    con = fresh_db(tmp_path, books_at(NOW - timedelta(seconds=30)))
+    c = service.closest_gaps(con, pairs=[{**PAIR, "fee_config": None}], now=NOW)
+    assert c["closest"] == [] and c["skipped"] == {"no_data": 0, "stale": 1}
+
+
+def test_closest_gaps_marks_pairs_that_clear_the_minimum(tmp_path):
+    con = fresh_db(tmp_path, books_at(NOW))
+    c = service.closest_gaps(con, pairs=[PAIR], now=NOW)
+    [row] = c["closest"]
+    assert row["status"] == "trade_plan_ready" and row["short_by"] == 0
+    assert c["clearing_minimum"] == 1
+
+
+def test_pair_prices_keep_the_lowest_cost_and_break_on_missing_data(tmp_path):
+    con = db.connect(tmp_path / "site.db")
+
+    def at(seconds):
+        return (NOW - timedelta(seconds=seconds)).isoformat()
+
+    def b(exchange, outcome, price, seconds):
+        return OrderBook(exchange, "fed", "m", outcome, (AskLevel(D(price), D("10")),), at(seconds))
+
+    for s in (400, 350, 340, 300):
+        db.save_prices(con, [b("kalshi", "YES", "0.47" if s == 350 else "0.50", s),
+                             b("polymarket", "NO", "0.51", s),
+                             b("kalshi", "NO", "0.52", s), b("polymarket", "YES", "0.50", s)])
+    con.commit()
+    p = service.pair_prices(con, "fed", since=NOW - timedelta(seconds=400), pairs=[PAIR], now=NOW, buckets=4)
+    assert p["directions"] == ["kalshi YES + polymarket NO", "kalshi NO + polymarket YES"]
+    assert p["bucket_seconds"] == 100.0
+    first, second, third, fourth = p["points"]
+    assert first["costs"][0] == {"cost": 0.98, "kalshi": 0.47, "polymarket": 0.51}  # the dip survives
+    assert first["costs"][1]["cost"] == 1.02
+    assert second["costs"][0]["cost"] == 1.01
+    assert p["last_at"] == at(340)
+    assert third["costs"] == fourth["costs"] == [None, None]
+    assert service.pair_prices(con, "nope", pairs=[PAIR], now=NOW) is None
+
+
+def test_pair_prices_with_no_history(tmp_path):
+    con = db.connect(tmp_path / "site.db")
+    p = service.pair_prices(con, "fed", pairs=[PAIR], now=NOW)
+    assert p["points"] == [] and p["last_at"] is None

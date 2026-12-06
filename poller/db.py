@@ -4,12 +4,16 @@ One file, data/arbcheck.db, holds what the website needs:
   latest_books   the newest order book for every pair, exchange, and side
   opportunities  every gap the logger has seen, open or finished
   feed_status    whether each WebSocket book is live, resyncing, or disconnected
+  price_points   each book's best ask over time, for the price chart on the pair page
 
 Raw API responses stay as files in data/raw. They don't go in here.
 
 Load gaps from data you saved before the database existed:
 
     python -m poller.db --backfill --fee-config fees.json
+
+
+    python -m poller.db --backfill-prices
 """
 
 import argparse
@@ -22,6 +26,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 DB_PATH = Path(os.environ.get("ARBCHECK_DB", "data/arbcheck.db"))
+PRICE_HEARTBEAT_SECONDS = 60
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS latest_books (
@@ -62,6 +67,17 @@ CREATE TABLE IF NOT EXISTS feed_status (
     checked_at TEXT NOT NULL,   -- when the WebSocket runner wrote this row, UTC
     PRIMARY KEY (exchange, pair_id, outcome)
 );
+
+CREATE TABLE IF NOT EXISTS price_points (
+    pair_id  TEXT NOT NULL,
+    exchange TEXT NOT NULL,
+    outcome  TEXT NOT NULL,
+    at       TEXT NOT NULL,   -- the book's fetched_at, UTC
+    best_ask TEXT,            -- best ask in dollars, NULL when the book had no asks
+    PRIMARY KEY (pair_id, exchange, outcome, at)
+);
+
+CREATE INDEX IF NOT EXISTS price_points_by_pair_time ON price_points (pair_id, at);
 """
 
 
@@ -122,6 +138,37 @@ def save_books(con: sqlite3.Connection, books) -> None:
     )
 
 
+def _seconds_between(earlier: str, later: str) -> float:
+    from datetime import datetime
+
+    def parse(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return (parse(later) - parse(earlier)).total_seconds()
+
+
+def save_prices(con: sqlite3.Connection, books, last: dict | None = None) -> int:
+    added = 0
+    for b in books:
+        key = (b.pair_id, b.exchange, b.outcome)
+        ask = str(b.asks[0].price) if b.asks else None
+        previous = last.get(key) if last is not None else None
+        if previous is None:
+            row = con.execute(
+                "SELECT at, best_ask FROM price_points WHERE pair_id = ? AND exchange = ? AND outcome = ? "
+                "AND at <= ? ORDER BY at DESC LIMIT 1", (*key, b.fetched_at)).fetchone()
+            previous = (row["at"], row["best_ask"]) if row else None
+        if previous is not None:
+            seconds = _seconds_between(previous[0], b.fetched_at)
+            if seconds <= 0 or (previous[1] == ask and seconds < PRICE_HEARTBEAT_SECONDS):
+                continue
+        con.execute("INSERT OR IGNORE INTO price_points (pair_id, exchange, outcome, at, best_ask) "
+                    "VALUES (?, ?, ?, ?, ?)", (*key, b.fetched_at, ask))
+        if last is not None:
+            last[key] = (b.fetched_at, ask)
+        added += 1
+    return added
+
+
 def save_opportunities(con: sqlite3.Connection, entries, overwrite: bool = True) -> None:
     """Insert or update opportunity entries. With overwrite=False, existing rows are kept."""
     rows = [
@@ -166,6 +213,7 @@ def save_cycle(con: sqlite3.Connection, books, closed, open_entries) -> None:
     """Everything from one poll cycle. Errors are logged so the poller keeps running."""
     try:
         save_books(con, books)
+        save_prices(con, books)
         save_opportunities(con, list(closed) + list(open_entries))
         con.commit()
     except Exception:
@@ -207,10 +255,26 @@ def backfill(con: sqlite3.Connection, raw_dir: Path = Path("data/raw"), date: st
     return len(entries)
 
 
+def backfill_prices(con: sqlite3.Connection, raw_dir: Path = Path("data/raw"), date: str | None = None) -> int:
+    from poller.opportunities import books_from_raw, index_raw_files, load_records
+
+    last: dict = {}
+    added = 0
+    for i, record in enumerate(load_records(index_raw_files(raw_dir, date)), 1):
+        added += save_prices(con, books_from_raw(record), last)
+        if i % 5000 == 0:
+            con.commit()
+            logger.info("Read %d saved files, added %d price points so far", i, added)
+    con.commit()
+    return added
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ArbCheck database tools")
     parser.add_argument("--backfill", action="store_true",
                         help="load gaps from saved raw data that the database doesn't have yet")
+    parser.add_argument("--backfill-prices", action="store_true",
+                        help="load price history for the pair page chart from saved raw data")
     parser.add_argument("--raw", default="data/raw", help="folder of saved raw files")
     parser.add_argument("--date", help="only backfill this UTC date, YYYY-MM-DD")
     parser.add_argument("--fee-config", help="Explicit JSON fee rules required for backfill")
@@ -230,6 +294,9 @@ def main(argv=None):
     if args.backfill:
         found = backfill(con, Path(args.raw), args.date, fee_model=fee_model)
         print(f"Replayed saved data and found {found} gaps. New ones were added to {DB_PATH}")
+    if args.backfill_prices:
+        added = backfill_prices(con, Path(args.raw), args.date)
+        print(f"Added {added} price points from saved data to {DB_PATH}")
     books = con.execute("SELECT COUNT(*) FROM latest_books").fetchone()[0]
     opps = con.execute("SELECT COUNT(*) FROM opportunities").fetchone()[0]
     print(f"{DB_PATH}: {books} latest books, {opps} opportunities")
