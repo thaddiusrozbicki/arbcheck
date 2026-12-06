@@ -38,9 +38,15 @@
     "resolution_date": "2026-12-09",
     "kalshi_rules_url": "https://kalshi.com/markets/kxfeddecision",
     "poly_rules_url": "https://polymarket.com/event/fed-decision-in-december-20260729232808632",
-    "rule_notes": "Review 2026-11-15: Not verified. Kalshi treats cancellation of the scheduled meeting as no change; Polymarket waits for a statement until the next scheduled meeting deadline. Polymarket also rounds unusual moves up to a 25-bp bracket; equivalent Kalshi treatment is not established. These edge cases can produce incompatible payouts. Sources: https://assets.kalshi.com/contract_terms/FEDDECISION.pdf and the market-specific Gamma API description.",
+    "rule_notes": "Review 2026-12-06: Verified. Both settle on the FOMC decision at the December 8-9, 2026 meeting, published by the Federal Reserve. A 50-bp or larger hike resolves No on both. If the meeting is canceled, both pay No on this market: Kalshi resolves No change to Yes, and Polymarket resolves to the No change bracket if no statement comes by the next scheduled meeting, so Polymarket may settle later. Remaining difference: Polymarket rounds moves that are not multiples of 25 bp up to the next 25-bp bracket (so a 12.5-bp hike is Yes there), and Kalshi's terms don't cover that case. Accepted because the Fed has not moved in non-25-bp steps in the modern era. Earlier review 2026-11-15 marked it unverified over the cancellation case. Sources: https://assets.kalshi.com/contract_terms/FEDDECISION.pdf and the market-specific Gamma API description.",
     "active": true,
-    "rules_verified": false
+    "rules_verified": true,
+    "fee_config": {
+      "verified": true,
+      "source": "Reviewed 2026-12-06. Kalshi: fee schedule PDF (https://kalshi.com/docs/kalshi-fee-schedule.pdf) lists KXFEDDECISION at taker and maker multiplier 1, so the standard taker fee of 0.07 x C x P x (1 - P), rounded up. Polymarket: fee docs (https://docs.polymarket.com/polymarket-learn/trading/fees) give C x rate x p x (1 - p), rounded to 5 decimals, and this market's Gamma feeSchedule reports rate 0.01, taker only.",
+      "kalshi": { "formula": "quadratic", "rate": "0.07", "rounding": "kalshi", "balance_precision": "0.01" },
+      "polymarket": { "formula": "quadratic", "rate": "0.01", "rounding": "polymarket" }
+    }
   },
   {
     "id": "tx-senate-2026-dem",

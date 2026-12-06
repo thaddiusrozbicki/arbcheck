@@ -49,7 +49,6 @@ These match the opportunity logger, because the API uses the same code.
 
 - **Opportunity timeline** shows recorded gaps in one lane per direction, colored by result. Choose 24h (the default), 7d, or All, and hover or focus a bar for its times, duration, best net edge, max size, and end reason. Open gaps extend to now and stale gaps stop at their last observation. The API returns up to 1,000 of the newest gaps overlapping the range.
 - **Rule check** shows the admin approval, the newest AI review from `data/derived/rule_reviews.jsonl` (verdict, confidence, summary, each difference with quotes from both exchanges, open questions), and a warning if the pair changed after its review. Set `ARBCHECK_RULE_REVIEWS` to read reviews from somewhere else.
-- **Feed status** shows each WebSocket book as live, resyncing, or disconnected, and when it was last heard from.
 - **Trade plans** show both simple and compounded annualized returns.
 
 ## Results page extras
