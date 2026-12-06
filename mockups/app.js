@@ -315,16 +315,20 @@ function feedHTML(d) {
       <p class="muted">No live feed data for this pair yet. Prices come from regular polling.</p>`;
   }
   const rows = d.feed.map((f) => {
-    const state = f.current ? `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`
-                            : '<span class="muted">Not running</span>';
+    const state = !f.current ? '<span class="muted">Not running</span>'
+      : !f.last_heard ? '<span class="muted">Not started</span>'
+      : `<span class="feed-state ${esc(f.state)}">${esc(capitalize(f.state))}</span>`;
     return `<tr><td>${f.exchange === "kalshi" ? "Kalshi" : "Polymarket"}</td><td>${esc(f.outcome)}</td>
       <td>${state}</td><td>${f.last_heard ? ageHTML(f.last_heard) : '<span class="muted">Never</span>'}</td></tr>`;
   }).join("");
-  const notLive = d.feed.filter((f) => f.current && f.state !== "live");
+  const notLive = d.feed.filter((f) => f.current && f.last_heard && f.state !== "live");
+  const notStarted = d.feed.some((f) => f.current && !f.last_heard);
   const note = !d.feed_active
-    ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
-    : notLive.length
-      ? "Trade plans for this pair stay hidden until every book is live again."
+  ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
+  : notLive.length
+    ? "Trade plans for this pair stay hidden until the affected feeds recover."
+    : notStarted
+      ? "Some live feeds haven't started. Trade plans can still use fresh polled prices."
       : "Every book is live. A book that starts resyncing hides the trade plan until it recovers.";
   return `<h2 id="feed-h">Feed status</h2>
     <div class="table-wrap"><table>
