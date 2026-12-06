@@ -1,48 +1,26 @@
-/* ArbCheck mockups. One stylesheet for every page.
-   Colors live in variables so dark mode only has to swap values. */
+/* Shared ArbCheck theme. */
 
 :root {
-  --ground: #edf0f3;
-  --surface: #ffffff;
-  --ink: #17212b;
-  --muted: #5b6670;
-  --line: #d5dbe1;
-  --track: #e3e8ed;
-  --kalshi: #0b7a5e;
-  --poly: #3049d9;
-  --cost: #9aa6b2;
-  --fee: #4a5560;
-  --edge: #e0a100;
-  --edge-ink: #7d5800;
-  --over: #c0392b;
-  --stale: #8a949e;
-  --focus: #3049d9;
-  --dir-0: #3049d9;
-  --dir-1: #b0287f;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #0f151b;
-    --surface: #172029;
-    --ink: #e6ebf0;
-    --muted: #93a0ac;
-    --line: #2a3642;
-    --track: #223040;
-    --kalshi: #3cc19a;
-    --poly: #8396ff;
-    --cost: #5d6b79;
-    --fee: #aeb9c4;
-    --edge: #f0b429;
-    --edge-ink: #f0b429;
-    --over: #ef6b5e;
-    --stale: #6f7b87;
-    --focus: #8396ff;
-    --dir-0: #6f86f5;
-    --dir-1: #d0559f;
-    color-scheme: dark;
-  }
+  --ground: #101a21;
+  --ground-blue: #111b2b;
+  --ground-green: #11241f;
+  --surface: #12161c;
+  --ink: #edf1f5;
+  --muted: #a9b4c0;
+  --line: #29343f;
+  --track: #19232b;
+  --kalshi: #70bd9e;
+  --poly: #8aafe1;
+  --cost: #57738c;
+  --fee: #aebdca;
+  --edge: #f0b429;
+  --edge-ink: #f0b429;
+  --over: #ef6b5e;
+  --stale: var(--muted);
+  --focus: var(--poly);
+  --dir-0: var(--poly);
+  --dir-1: var(--kalshi);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -51,7 +29,8 @@ html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  background: var(--ground);
+  min-height: 100vh;
+  background: linear-gradient(105deg, var(--ground-blue), var(--ground-green));
   color: var(--ink);
   font-family: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 15px;
@@ -71,6 +50,9 @@ select:focus-visible, textarea:focus-visible {
 .topbar {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  border-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--kalshi) 28%, var(--line)),
+    color-mix(in srgb, var(--poly) 28%, var(--line))) 1;
 }
 .topbar-inner {
   max-width: 1180px;
@@ -82,6 +64,7 @@ select:focus-visible, textarea:focus-visible {
   flex-wrap: wrap;
 }
 .brand {
+  color: var(--kalshi);
   font-size: 22px;
   font-weight: 800;
   font-stretch: 125%;
@@ -97,9 +80,9 @@ select:focus-visible, textarea:focus-visible {
 }
 .nav a:hover { color: var(--ink); }
 .nav a[aria-current="page"] {
-  color: var(--ink);
+  color: var(--poly);
   font-weight: 650;
-  box-shadow: inset 0 -2px 0 var(--ink);
+  box-shadow: inset 0 -2px 0 var(--poly);
   border-radius: 0;
 }
 .feed {
@@ -348,8 +331,8 @@ textarea { min-height: 84px; resize: vertical; }
   font-weight: 650;
   border-radius: 4px;
   padding: 9px 16px;
-  border: 1px solid var(--ink);
-  background: var(--ink);
+  border: 1px solid var(--poly);
+  background: var(--poly);
   color: var(--surface);
   cursor: pointer;
   white-space: nowrap;

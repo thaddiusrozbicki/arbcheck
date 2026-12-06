@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArbCheck | Prediction Market Scanner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="home.css?v=green-wordmark">
+</head>
+<body class="home">
+  <main class="home-hero">
+    <div class="home-copy">
+      <h1><span>ArbCheck</span></h1>
+      <p>Compare prediction market prices across exchanges and see which gaps survive fees.</p>
+      <a class="btn home-action" id="open-scanner" href="index.html">Open scanner <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="home-exchange home-kalshi">
+      <span>Kalshi</span>
+    </div>
+    <div class="home-exchange home-polymarket">
+      <span>Polymarket</span>
+    </div>
+  </main>
+  <script>
+    // The scanner needs the API when this homepage is opened directly from disk.
+    if (window.location.protocol === "file:") {
+      document.getElementById("open-scanner").href = "http://127.0.0.1:8000/index.html";
+    }
+  </script>
+</body>
+</html>

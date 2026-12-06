@@ -1,0 +1,133 @@
+:root {
+  color-scheme: dark;
+  --ground: #0B0F19;
+  --ink: #F3F4F6;
+  --muted: #a9b8cf;
+  --line: #2A3546;
+  --accent: #127A57;
+  --poly: #85c8ff;
+  --focus: var(--accent);
+  --shadow: 0 12px 32px rgb(0 0 0 / 24%);
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: radial-gradient(ellipse 760px 380px at 50% 0, #182337, transparent), var(--ground);
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+a { color: inherit; }
+a:focus-visible, button:focus-visible, input:focus-visible,
+select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+main {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.btn {
+  font: inherit;
+  font-weight: 650;
+  border-radius: 8px;
+  padding: 9px 16px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
+
+/* ---------- Homepage ---------- */
+
+.home {
+  background:
+    radial-gradient(ellipse at 19% 52%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 44%),
+    radial-gradient(ellipse at 81% 40%, rgb(46 92 255 / 17%), transparent 44%),
+    var(--ground);
+}
+
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-areas: "kalshi copy polymarket";
+  align-items: center;
+  gap: clamp(18px, 4vw, 52px);
+  min-height: 100svh;
+  max-width: 1320px;
+  padding: 44px clamp(24px, 6vw, 88px);
+  text-align: center;
+}
+
+.home-copy { grid-area: copy; }
+.home-copy h1 {
+  margin: 0;
+  font-size: clamp(48px, 7.8vw, 110px);
+  font-weight: 850;
+  letter-spacing: -.075em;
+  line-height: 1;
+}
+.home-copy h1 span { color: #78d7ad; }
+.home-copy p {
+  max-width: 34ch;
+  margin: 22px auto 30px;
+  color: var(--muted);
+  font-size: clamp(15px, 1.65vw, 19px);
+}
+.home-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  text-decoration: none;
+}
+
+.home-exchange {
+  display: grid;
+  place-items: center;
+  min-height: 112px;
+  padding: clamp(12px, 2vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+.home-exchange span { font-size: clamp(14px, 2vw, 25px); font-weight: 800; }
+.home-kalshi span { color: #78d7ad; }
+.home-polymarket span { color: var(--poly); }
+.home-kalshi {
+  grid-area: kalshi;
+  transform: translateY(18px) rotate(-12deg);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: #050d0a;
+}
+.home-polymarket {
+  grid-area: polymarket;
+  transform: translateY(-18px) rotate(12deg);
+  border-color: #31426a;
+  background: #131d34;
+}
+
+@media (max-width: 760px) {
+  .home-hero {
+    grid-template-columns: repeat(2, minmax(0, 170px));
+    grid-template-areas: "copy copy" "kalshi polymarket";
+    justify-content: center;
+    align-content: center;
+    gap: 44px 22px;
+  }
+  .home-exchange { min-height: 78px; border-radius: 12px; }
+  .home-kalshi { transform: rotate(-9deg); }
+  .home-polymarket { transform: rotate(9deg); }
+}
