@@ -322,10 +322,13 @@ function feedHTML(d) {
       <td>${state}</td><td>${f.last_heard ? ageHTML(f.last_heard) : '<span class="muted">Never</span>'}</td></tr>`;
   }).join("");
   const notLive = d.feed.filter((f) => f.current && f.last_heard && f.state !== "live");
+  const notStarted = d.feed.some((f) => f.current && !f.last_heard);
   const note = !d.feed_active
-    ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
-    : notLive.length
-      ? "Trade plans for this pair stay hidden until every book is live again."
+  ? "The live feed runner isn't running, so these states are out of date and don't affect trade plans."
+  : notLive.length
+    ? "Trade plans for this pair stay hidden until the affected feeds recover."
+    : notStarted
+      ? "Some live feeds haven't started. Trade plans can still use fresh polled prices."
       : "Every book is live. A book that starts resyncing hides the trade plan until it recovers.";
   return `<h2 id="feed-h">Feed status</h2>
     <div class="table-wrap"><table>
