@@ -6,7 +6,7 @@ The pages in this folder are the live site. They're plain HTML and CSS plus one 
 
 ```
 poller (python -m poller.run)  writes  data/arbcheck.db
-API    (./.venv/bin/python -m poller.run --no-opportunities)  reads   data/arbcheck.db, serves /api/... and these pages
+API    (uvicorn api.main:app)  reads   data/arbcheck.db, serves /api/... and these pages
 browser                        calls   /api/... every 5 to 15 seconds
 ```
 
