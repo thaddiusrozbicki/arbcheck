@@ -170,6 +170,7 @@ class KalshiFeed(WebSocketFeed):
             if book.state == LIVE:
                 books += normalize_kalshi({"pair_id": self.tickers[ticker], "ticker": ticker,
                                            "fetched_at": self.last_heard.isoformat(),
+                                           "source": "websocket", "updated_at": _iso(book.updated_at),
                                            "quote_times": {
                                                "YES": book.side_updated_at["no"].isoformat(),
                                                "NO": book.side_updated_at["yes"].isoformat(),
@@ -184,3 +185,7 @@ class KalshiFeed(WebSocketFeed):
                  "updated_at": self.books[ticker].updated_at.isoformat() if self.books[ticker].updated_at else None,
                  "last_heard": self.last_heard.isoformat() if self.last_heard else None}
                 for ticker, pair_id in self.tickers.items() for outcome in ("YES", "NO")]
+
+
+def _iso(at):
+    return at.isoformat() if at else None

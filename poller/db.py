@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS latest_books (
     outcome    TEXT NOT NULL,
     market     TEXT,
     asks       TEXT NOT NULL,   -- JSON list of [price, size], best price first
-    fetched_at TEXT NOT NULL,   -- UTC, ISO format
+    fetched_at TEXT NOT NULL,   -- UTC, ISO format; last time the book was known to be current
+    source     TEXT,            -- rest or websocket
+    updated_at TEXT,            -- last time the book changed, UTC (WebSocket only)
     quote_at   TEXT,            -- last update to the quoted side, UTC
     PRIMARY KEY (pair_id, exchange, outcome)
 );
@@ -72,15 +74,23 @@ def connect(path=None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=10000")
+    con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
-    if "quote_at" not in {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}:
-        with con:
-            con.execute("BEGIN IMMEDIATE")
-            if "quote_at" not in {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}:
-                con.execute("ALTER TABLE latest_books ADD COLUMN quote_at TEXT")
+    _add_missing_columns(con)
     return con
+
+
+def _add_missing_columns(con: sqlite3.Connection) -> None:
+    columns = {"quote_at", "source", "updated_at"}
+    existing = {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}
+    if columns <= existing:
+        return
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        existing = {row["name"] for row in con.execute("PRAGMA table_info(latest_books)")}
+        for name in sorted(columns - existing):
+            con.execute(f"ALTER TABLE latest_books ADD COLUMN {name} TEXT")
 
 
 def opportunity_id(entry: dict) -> str:
@@ -92,18 +102,20 @@ def save_books(con: sqlite3.Connection, books) -> None:
     rows = [
         (b.pair_id, b.exchange, b.outcome, b.market,
          json.dumps([[str(level.price), str(level.size)] for level in b.asks]),
-         b.fetched_at, b.quote_at)
+         b.fetched_at, b.quote_at, b.source, b.updated_at)
         for b in books
     ]
     con.executemany(
         """
-        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at, quote_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO latest_books (pair_id, exchange, outcome, market, asks, fetched_at, quote_at, source, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (pair_id, exchange, outcome) DO UPDATE SET
             market = excluded.market,
             asks = excluded.asks,
             fetched_at = excluded.fetched_at,
-            quote_at = excluded.quote_at
+            quote_at = excluded.quote_at,
+            source = excluded.source,
+            updated_at = excluded.updated_at
         WHERE excluded.fetched_at >= latest_books.fetched_at
         """,
         rows,

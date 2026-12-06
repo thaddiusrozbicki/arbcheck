@@ -138,3 +138,25 @@ def test_finish_saves_gaps_that_are_still_open(pair, tmp_path):
     [entry] = engine.finish()
     assert entry["end_reason"] == "still_open"
     assert [r["end_reason"] for r in rows(con, "opportunities")] == ["still_open"]
+
+
+def test_each_gap_records_the_quotes_it_used(pair, tmp_path):
+    from dataclasses import replace
+    kalshi_feed, poly_feed = spec_example(pair)
+    changed = (T0 - timedelta(seconds=4)).isoformat()
+    kalshi_feed.books = [replace(b, source="websocket", updated_at=changed) for b in kalshi_feed.books]
+    poly_feed.books = [replace(b, source="websocket", updated_at=changed) for b in poly_feed.books]
+    engine, con = engine_for(pair, [kalshi_feed, poly_feed], tmp_path)
+    engine.step()
+    [entry] = engine.checker.open_entries()
+    assert entry["quotes_at_open"] == entry["quotes_at_best"] == [
+        {"exchange": "kalshi", "market": pair["kalshi_ticker"], "outcome": "YES", "price": "0.4100",
+         "source": "websocket", "fetched_at": T0.isoformat(), "updated_at": changed},
+        {"exchange": "polymarket", "market": pair["poly_no_token"], "outcome": "NO", "price": "0.5500",
+         "source": "websocket", "fetched_at": T0.isoformat(), "updated_at": changed},
+    ]
+    import json
+    [row] = rows(con, "opportunities")
+    assert json.loads(row["data"])["quotes_at_best"][1]["market"] == pair["poly_no_token"]
+    book_row = con.execute("SELECT source, updated_at FROM latest_books WHERE exchange = 'polymarket'").fetchone()
+    assert tuple(book_row) == ("websocket", changed)

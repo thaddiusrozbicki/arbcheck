@@ -138,3 +138,14 @@ def test_reconnects_after_drift_and_saves_raw_messages(tmp_path, monkeypatch):
     assert {row["state"] for row in feed.status()} == {DISCONNECTED}   # stopped cleanly
     saved = [json.loads(line) for path in sorted(tmp_path.rglob("*.jsonl")) for line in path.read_text().splitlines()]
     assert len(saved) == 3
+
+
+def test_books_say_they_came_from_the_live_feed_and_when_they_changed(tmp_path):
+    feed = live_feed(tmp_path)
+    later = AT + timedelta(seconds=3)
+    feed.handle(json.dumps(change_msg(("111", "0.44", "2", "SELL", "0.40", "0.44"))), later)
+    feed.last_heard = later + timedelta(seconds=1)
+    yes, no = feed.order_books()
+    assert (yes.source, yes.updated_at, yes.fetched_at) == (
+        "websocket", later.isoformat(), (later + timedelta(seconds=1)).isoformat())
+    assert (no.market, no.outcome, no.updated_at) == ("222", "NO", AT.isoformat())   # untouched book
