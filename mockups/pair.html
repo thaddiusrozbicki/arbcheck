@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=green-wordmark">
+  <link rel="stylesheet" href="styles.css?v=timeline-side">
   <script src="app.js?v=no-feed-panel" defer></script>
 </head>
 <body data-page="pair">
@@ -31,52 +31,51 @@
     </div>
 
     <div class="grid-2">
-      <section class="panel plan" id="plan" aria-labelledby="plan-h">
-        <h2 id="plan-h">Best trade plan</h2>
-        <p class="muted">Loading.</p>
-      </section>
-      <section aria-labelledby="books-h">
-        <h2 id="books-h">Order books</h2>
-        <div id="books"><p class="muted">Loading.</p></div>
-      </section>
-    </div>
-
-    <section class="panel timeline" aria-labelledby="timeline-h" id="timeline">
-      <div class="timeline-heading">
-        <h2 id="timeline-h">Price history</h2>
-        <div class="timeline-ranges" role="group" aria-label="Chart range">
-          <button type="button" class="btn quiet" data-range="24h" aria-pressed="true">24h</button>
-          <button type="button" class="btn quiet" data-range="7d" aria-pressed="false">7d</button>
-          <button type="button" class="btn quiet" data-range="all" aria-pressed="false">All</button>
-        </div>
+      <div class="stack">
+        <section class="panel plan" id="plan" aria-labelledby="plan-h">
+          <h2 id="plan-h">Best trade plan</h2>
+          <p class="muted">Loading.</p>
+        </section>
+        <section class="panel" aria-labelledby="treasury-h">
+          <h2 id="treasury-h">Treasury bill comparison</h2>
+          <div id="treasury-benchmark" aria-live="polite">
+            <p class="muted">Loading.</p>
+          </div>
+        </section>
+        <section class="panel" id="rule-check" aria-labelledby="rule-h">
+          <h2 id="rule-h">Rule check</h2>
+          <p class="muted">Loading.</p>
+        </section>
       </div>
-      <p class="small muted timeline-intro">What it cost to buy YES on one exchange and NO on the other. Together they pay $1.00, so wherever a line dips below $1.00 there was a gap before fees. Each point is the lowest cost in its time slice, so brief dips still show.</p>
-      <ul class="timeline-legend small">
-        <li class="line dir-0">Kalshi YES + Polymarket NO</li>
-        <li class="line dir-1">Kalshi NO + Polymarket YES</li>
-        <li class="fill">Below $1.00</li>
-        <li class="ready">Logged gap: tradable</li>
-        <li class="below">Below 1¢ minimum</li>
-        <li class="wiped">Fees wiped it out</li>
-      </ul>
-      <div id="timeline-chart"><p class="muted">Loading.</p></div>
-      <p id="timeline-note" class="small muted timeline-note"></p>
-      <p id="timeline-detail" class="timeline-detail small"></p>
-    </section>
-
-    <div>
-      <section class="panel" id="rule-check" aria-labelledby="rule-h">
-        <h2 id="rule-h">Rule check</h2>
-        <p class="muted">Loading.</p>
-      </section>
-    </div>
-
-    <section class="panel" aria-labelledby="treasury-h">
-      <h2 id="treasury-h">Treasury bill comparison</h2>
-      <div id="treasury-benchmark" aria-live="polite">
-        <p class="muted">Loading.</p>
+      <div class="stack">
+        <section class="panel books" aria-labelledby="books-h">
+          <h2 id="books-h">Order books</h2>
+          <div id="books"><p class="muted">Loading.</p></div>
+        </section>
+        <section class="panel timeline" aria-labelledby="timeline-h" id="timeline">
+          <div class="timeline-heading">
+            <h2 id="timeline-h">Price history</h2>
+            <div class="timeline-ranges" role="group" aria-label="Chart range">
+              <button type="button" class="btn quiet" data-range="24h" aria-pressed="true">24h</button>
+              <button type="button" class="btn quiet" data-range="7d" aria-pressed="false">7d</button>
+              <button type="button" class="btn quiet" data-range="all" aria-pressed="false">All</button>
+            </div>
+          </div>
+          <p class="small muted timeline-intro">What it cost to buy YES on one exchange and NO on the other. Together they pay $1.00, so wherever a line dips below $1.00 there was a gap before fees. Each point is the lowest cost in its time slice, so brief dips still show.</p>
+          <ul class="timeline-legend small">
+            <li class="line dir-0">Kalshi YES + Polymarket NO</li>
+            <li class="line dir-1">Kalshi NO + Polymarket YES</li>
+            <li class="fill">Below $1.00</li>
+            <li class="ready">Logged gap: tradable</li>
+            <li class="below">Below 1¢ minimum</li>
+            <li class="wiped">Fees wiped it out</li>
+          </ul>
+          <div id="timeline-chart"><p class="muted">Loading.</p></div>
+          <p id="timeline-note" class="small muted timeline-note"></p>
+          <p id="timeline-detail" class="timeline-detail small"></p>
+        </section>
       </div>
-    </section>
+    </div>
 
     <h2>Rules</h2>
     <p id="rules-links"></p>
