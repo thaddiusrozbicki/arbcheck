@@ -296,7 +296,6 @@ function ruleCheckHTML(d) {
   const confidence = typeof r.confidence === "number" ? `${Math.round(r.confidence * 100)}% confidence` : "";
   const warnings = [];
   if (r.status !== "completed") warnings.push("The automated review didn't finish, so treat this pair as unreviewed.");
-  if (r.outdated) warnings.push("This pair changed after its last review, so the verdict may be out of date.");
   const diffs = r.differences.length
     ? `<ul class="diff-list">${r.differences.map((x) => `
         <li><span class="cat">${esc((x.category || "other").replace("_", " "))}</span>: ${esc(x.description)}
